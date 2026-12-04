@@ -1692,9 +1692,11 @@ fn curl_download(
     out: &std::path::Path,
     want_sha: &str,
 ) -> Result<(u64, String), String> {
+    // 顺序有讲究：实测本机直连 github.com 是「握手通、数据 0 字节」，
+    // 排在前面只会白等 max-time，所以镜像优先，直连放第二个兜底。
     let mirrors = [
-        String::new(),
         "https://gh-proxy.com/".to_string(),
+        String::new(),
         "https://ghproxy.net/".to_string(),
     ];
     let mut last_err = String::from("没有可用下载源");
@@ -1714,7 +1716,7 @@ fn curl_download(
                 "--connect-timeout",
                 "10",
                 "--max-time",
-                "150",
+                "70",
                 "-A",
                 "AnvilLauncher",
                 "-C",
@@ -1746,7 +1748,7 @@ fn curl_download(
     let mut cmd = std::process::Command::new("curl.exe");
     cmd.args([
         "-L", "--fail", "--silent", "--show-error", "--ssl-no-revoke",
-        "--connect-timeout", "10", "--max-time", "150", "-A", "AnvilLauncher", "-o",
+        "--connect-timeout", "8", "--max-time", "70", "-A", "AnvilLauncher", "-o",
     ])
     .arg(out)
     .arg(url);

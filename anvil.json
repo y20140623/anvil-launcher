@@ -1,6 +1,6 @@
 {
-  "version": "0.4.6-beta",
-  "url": "https://github.com/y20140623/anvil-launcher/releases/download/v0.4.6-beta/AnvilLauncher-Single.exe",
-  "sha256": "6b3c465c8dc7f72555c5225992cc5f14b61af85a429ee887399bf40e3810e4f1",
-  "notes": "一键更新改成多源断点续传（直连→镜像轮换 + sha256 校验），直连被掐断也能下完"
+  "version": "0.4.7-beta",
+  "url": "https://github.com/y20140623/anvil-launcher/releases/download/v0.4.7-beta/AnvilLauncher-Single.exe",
+  "sha256": "f0d9531b6abb0e3be39a5a48529e49c2864dd04a26d1b8a83e1dce10f40eef72",
+  "notes": "一键更新改成镜像优先+断点续传，直连被掐也能下完；提示条只在真有新版本时出现"
 }
