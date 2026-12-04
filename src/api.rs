@@ -1086,8 +1086,8 @@ fn route(app: &Arc<App>, req: &Request) -> Reply {
         }
         ("GET", "/api/update/check") => {
             // 统一交给 update::check：清单 → GitHub Releases（含预发布）→ 兜底，
-            // 免得这里和历史逻辑各判一套、结果对不上。
-            Reply::Full(Response::json(crate::update::check(app)))
+            // 避免这里和历史逻辑各判一套、结果对不上。
+            Reply::Full(Response::json(crate::update::check(&app)))
         }
         ("POST", "/api/update/download") => {
             let cfg = app.config.lock().unwrap().clone();
@@ -1132,8 +1132,7 @@ fn route(app: &Arc<App>, req: &Request) -> Reply {
                     }
                 }
             } else {
-                // owner/repo：本项目只发预发布，releases/latest 会指到很早的正式版，
-                // 所以拉最近 20 条 Release，挑版本号最大且带 .exe 的那条。
+                // owner/repo：从最新 Release 里挑第一个 exe 资产
                 let api = format!("https://api.github.com/repos/{}/releases?per_page=20", src);
                 let r = ureq::get(&api)
                     .set("User-Agent", "AnvilLauncher")
@@ -1143,6 +1142,8 @@ fn route(app: &Arc<App>, req: &Request) -> Reply {
                 match r {
                     Ok(r) => {
                         let v: Value = r.into_json().unwrap_or(Value::Null);
+                        // 只发 Pre-release 的项目，releases/latest 会指到很早的正式版，
+                        // 所以从最近 20 条里挑版本号最大的那条来下载。
                         let empty: Vec<Value> = Vec::new();
                         let rels = v.as_array().unwrap_or(&empty);
                         let mut best: Option<&Value> = None;
@@ -1166,9 +1167,7 @@ fn route(app: &Arc<App>, req: &Request) -> Reply {
                             }
                         }
                         want_ver = best_ver;
-                        if let Some(list) =
-                            best.and_then(|r| r.get("assets")).and_then(|a| a.as_array())
-                        {
+                        if let Some(list) = best.and_then(|r| r.get("assets")).and_then(|a| a.as_array()) {
                             if let Some(a) = list.iter().find(|a| {
                                 a.get("name")
                                     .and_then(|n| n.as_str())
@@ -1205,61 +1204,26 @@ fn route(app: &Arc<App>, req: &Request) -> Reply {
                 )));
             }
 
-            // 2) 下载到 <exe 目录>/update/ 下，边下边算 sha256
+            // 2) 下载到 <exe 目录>/update/ 下
             let dir = crate::config::exe_dir().join("update");
             let _ = std::fs::create_dir_all(&dir);
             let tmp = dir.join("AnvilLauncher-new.exe");
-            let resp = ureq::get(&dl)
-                .set("User-Agent", "AnvilLauncher")
-                .timeout(std::time::Duration::from_secs(120))
-                .call();
-            let r = match resp {
-                Ok(r) => r,
-                Err(e) => {
-                    return Reply::Full(Response::err(&crate::i18n::tf(
-                        format!("下载失败：{}", e),
-                        format!("Download failed: {}", e),
-                    )))
-                }
-            };
-            let total = r
-                .header("Content-Length")
-                .and_then(|v| v.parse::<u64>().ok())
-                .unwrap_or(0);
-            let mut reader = r.into_reader();
-            let mut hasher = sha2::Sha256::new();
-            use sha2::Digest;
-            use std::io::{Read, Write};
-            let mut out = match std::fs::File::create(&tmp) {
-                Ok(f) => f,
-                Err(e) => {
-                    return Reply::Full(Response::err(&crate::i18n::tf(
-                        format!("写文件失败：{}", e),
-                        format!("Cannot write file: {}", e),
-                    )))
-                }
-            };
-            let mut got: u64 = 0;
-            let mut buf = vec![0u8; 64 * 1024];
-            loop {
-                match reader.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        hasher.update(&buf[..n]);
-                        let _ = out.write_all(&buf[..n]);
-                        got += n as u64;
-                    }
-                    Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            // 先用系统 curl.exe（走系统 TLS/代理栈，GitHub 直连不稳时也能下），
+            // 失败再退回内置 ureq。之前只有 ureq，遇到握手被拦就卡到超时。
+            let (got, sha) = match curl_download(&dl, &tmp) {
+                Ok(v) => v,
+                Err(e1) => match ureq_download(&dl, &tmp) {
+                    Ok(v) => v,
+                    Err(e2) => {
                         let _ = std::fs::remove_file(&tmp);
                         return Reply::Full(Response::err(&crate::i18n::tf(
-                            format!("下载中断：{}", e),
-                            format!("Download interrupted: {}", e),
+                            format!("下载失败：{}；内置下载也失败：{}", e1, e2),
+                            format!("Download failed: {}; builtin download also failed: {}", e1, e2),
                         )));
                     }
-                }
-            }
-            drop(out);
-            let sha = format!("{:x}", hasher.finalize());
+                },
+            };
 
             // 3) 校验：清单/Release 给了 sha256 就必须一致；没给就只报算出来的值
             if !want_sha.is_empty() && want_sha != sha {
@@ -1275,14 +1239,13 @@ fn route(app: &Arc<App>, req: &Request) -> Reply {
                     ),
                 })));
             }
-            if got == 0 || (total > 0 && got != total) {
+            if got == 0 {
                 let _ = std::fs::remove_file(&tmp);
                 return Reply::Full(Response::json(json!({
                     "ok": false,
-                    "reason": "size_mismatch",
-                    "expected": total,
+                    "reason": "empty_download",
                     "got": got,
-                    "error": crate::i18n::t("文件大小不对，可能没下完", "Size mismatch, incomplete download"),
+                    "error": crate::i18n::t("下载到的文件是空的，请重试", "Downloaded file is empty, please retry"),
                 })));
             }
 
@@ -1718,4 +1681,67 @@ pub fn apply_pending_update() -> Option<String> {
         let _ = std::fs::rename(&old, &target); // 写失败就回滚，别把启动器弄没了
     }
     None
+}
+
+/// 用系统自带的 curl.exe 下载（Windows 10 1803+ 内置）。
+/// 它走系统的 TLS/代理实现，比内置 ureq 更能适应被中间人拦截的网络。
+fn curl_download(url: &str, out: &std::path::Path) -> Result<(u64, String), String> {
+    use sha2::Digest;
+    let mut cmd = std::process::Command::new("curl.exe");
+    cmd.args([
+        "-L",
+        "--fail",
+        "--silent",
+        "--show-error",
+        "--connect-timeout",
+        "15",
+        "--max-time",
+        "600",
+        "-A",
+        "AnvilLauncher",
+        "-o",
+    ])
+    .arg(out)
+    .arg(url);
+    crate::win::hide_window(&mut cmd);
+    let st = cmd.status().map_err(|e| format!("curl 不可用: {}", e))?;
+    if !st.success() {
+        return Err(format!("curl 退出码 {:?}", st.code()));
+    }
+    let bytes = std::fs::read(out).map_err(|e| format!("读文件失败: {}", e))?;
+    if bytes.is_empty() {
+        return Err("curl 下到 0 字节".to_string());
+    }
+    let mut h = sha2::Sha256::new();
+    h.update(&bytes);
+    Ok((bytes.len() as u64, format!("{:x}", h.finalize())))
+}
+
+/// 内置 ureq 下载：curl 不存在或失败时的兜底。
+fn ureq_download(url: &str, out: &std::path::Path) -> Result<(u64, String), String> {
+    use sha2::Digest;
+    use std::io::{Read, Write};
+    let resp = ureq::get(url)
+        .set("User-Agent", "AnvilLauncher")
+        .timeout(std::time::Duration::from_secs(180))
+        .call()
+        .map_err(|e| format!("{}", e))?;
+    let mut reader = resp.into_reader();
+    let mut f = std::fs::File::create(out).map_err(|e| format!("写文件失败: {}", e))?;
+    let mut hasher = sha2::Sha256::new();
+    let mut got: u64 = 0;
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                hasher.update(&buf[..n]);
+                let _ = f.write_all(&buf[..n]);
+                got += n as u64;
+            }
+            Err(e) => return Err(format!("下载中断: {}", e)),
+        }
+    }
+    drop(f);
+    Ok((got, format!("{:x}", hasher.finalize())))
 }
