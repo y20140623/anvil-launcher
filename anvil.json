@@ -1,6 +1,6 @@
 {
-  "version": "0.4.3-beta",
+  "version": "0.4.4-beta",
   "url": "https://github.com/y20140623/anvil-launcher/releases/download/v0.4.3-beta/AnvilLauncher-Single.exe",
   "sha256": "809dce583848c7d69b9aba487c8530530ed36f27b90333ef0156b096eab9159e",
-  "notes": "修复没有新版本时提示条也一直显示、并压住右侧版本详情卡"
+  "notes": "布局自检用临时清单"
 }
