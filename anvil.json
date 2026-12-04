@@ -1,6 +1,6 @@
 {
-  "version": "0.2.0",
-  "url": "https://github.com/y20140623/anvil-launcher/releases/download/v0.2.0/AnvilLauncher-Single.exe",
-  "sha256": "d35b1d991570c7fe606602c29d3b520e1c2b45608dcee46f9ca090eb49f39460",
-  "notes": "首个公开版本"
+  "version": "0.3.0",
+  "url": "https://github.com/y20140623/anvil-launcher/releases/download/v0.3.0/AnvilLauncher-Single.exe",
+  "sha256": "56afe8a082943d1ebd0a96dd3179e0040d0c4de58b7d91263965acdd37f68256",
+  "notes": "下载页可直接选加载器，一次装完游戏+加载器"
 }

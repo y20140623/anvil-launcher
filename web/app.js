@@ -1,5 +1,6 @@
 let STATE = null;
 let LAST_RUNNING = false;
+let LAST_TASK = null;
 let VERSIONS = null;
 let logCount = 0;
 const $ = (s) => document.querySelector(s);
@@ -575,6 +576,12 @@ async function refreshState(light) {
       window.__updChecked = true;
       checkUpdate(false);
     }
+  }
+  // 安装任务刚结束：把版本列表重画一次，否则行里还写着"需要下载"
+  const wasTaskRunning = !!(LAST_TASK && LAST_TASK.running);
+  LAST_TASK = st.task;
+  if (wasTaskRunning && !((st.task || {}).running)) {
+    setTimeout(() => { loadInstalled(); loadVersions(); }, 400);
   }
   // 游戏从运行变成已退出：抓一次崩溃归类
   if (LAST_RUNNING && !st.game_running) {
@@ -1183,6 +1190,26 @@ function loaderOfId(id) {
   return '';
 }
 
+const LOADER_PICKS = {};   // 版本 id -> 上次选的加载器（重渲染后还原，免得又要点一次）
+const LOADER_CACHE = {};   // "mc|kind" -> {ok, versions}
+const LOADER_LABEL = { fabric: 'Fabric', quilt: 'Quilt', forge: 'Forge', neoforge: 'NeoForge' };
+
+async function loaderVersionsOf(mc, kind) {
+  const key = mc + '|' + kind;
+  if (LOADER_CACHE[key]) return LOADER_CACHE[key];
+  let out;
+  try {
+    const r = await api(`/api/loader/list?mc=${encodeURIComponent(mc)}&kind=${kind}`);
+    if (!r || !r.ok) out = { ok: false, error: (r && r.error) || T('ld.listFail') };
+    else if (!(r.versions || []).length) out = { ok: false, error: r.note || T('ld.empty') };
+    else out = { ok: true, versions: r.versions };
+  } catch (e) {
+    out = { ok: false, error: T('dl.loaderRetry') };
+  }
+  LOADER_CACHE[key] = out;
+  return out;
+}
+
 function buildVersionRow(v) {
   const g = groupOf(v);
   const date = v.releaseTime ? v.releaseTime.slice(0, 10) : '';
@@ -1190,23 +1217,94 @@ function buildVersionRow(v) {
   const loader = v.installed ? loaderOfId(local) : '';
   const div = document.createElement('div');
   div.className = 'v-item' + (v.installed ? ' installed' : '');
+  const picker = v.installed ? '' : `
+        <select class="v-lsel" data-role="loader" title="${esc(T('ld.kind'))}">
+          <option value="">${esc(T('dl.vanilla'))}</option>
+          <option value="fabric">Fabric</option>
+          <option value="quilt">Quilt</option>
+          <option value="forge">Forge</option>
+          <option value="neoforge">NeoForge</option>
+        </select>
+        <select class="v-lsel hidden" data-role="lver" title="${esc(T('ld.ver'))}"></select>`;
   div.innerHTML = `
     <div class="v-icon ${g}"></div>
     <div class="v-main">
       <div class="v-line"><span class="v-id">${esc(v.id)}</span><span class="v-badge ${g}">${T(GROUP_LABEL[g])}</span>${loader ? `<span class="v-badge loader">${esc(loader)}</span>` : ''}</div>
       <div class="v-date">${date || T('ver.local')} · ${v.installed ? T('dl.canLaunch') : T('dl.needDownload')}</div>
     </div>
-    <div class="v-actions">
+    <div class="v-actions">${picker}
       ${v.installed ? '<button class="pcl-btn primary" data-act="launch">' + T('dl.launch') + '</button>' : ''}
       <button class="pcl-btn" data-act="install">${v.installed ? T('dock.complete') : T('dl.install')}</button>
       ${v.installed ? '<button class="pcl-btn ghost" data-act="select">' + T('dl.setCurrent') + '</button>' : ''}
     </div>`;
+
+  const kindSel = div.querySelector('[data-role="loader"]');
+  const verSel = div.querySelector('[data-role="lver"]');
+  const instBtn = div.querySelector('[data-act="install"]');
+
+  // 选了加载器才展开它的版本下拉；原版就直接装原版
+  const syncLoaderUI = async () => {
+    if (!kindSel || !verSel || !instBtn) return;
+    const kind = kindSel.value;
+    if (!kind) {
+      verSel.classList.add('hidden');
+      verSel.innerHTML = '';
+      instBtn.textContent = T('dl.install');
+      return;
+    }
+    verSel.classList.remove('hidden');
+    verSel.innerHTML = `<option value="">${esc(T('ld.loading'))}</option>`;
+    const r = await loaderVersionsOf(v.id, kind);
+    if (!r.ok) {
+      verSel.classList.add('hidden');
+      verSel.innerHTML = '';
+      kindSel.value = '';
+      delete LOADER_PICKS[v.id];
+      instBtn.textContent = T('dl.install');
+      toast(r.error, true);
+      return;
+    }
+    verSel.innerHTML = r.versions
+      .slice(0, 80)
+      .map((x) => `<option value="${esc(x.version)}">${esc(x.version)}${x.stable ? '' : ' · beta'}</option>`)
+      .join('');
+    instBtn.textContent = T('dl.installWith', { kind: LOADER_LABEL[kind] || kind });
+  };
+  if (kindSel) {
+    kindSel.value = LOADER_PICKS[v.id] || '';
+    kindSel.addEventListener('change', () => {
+      LOADER_PICKS[v.id] = kindSel.value;
+      syncLoaderUI();
+    });
+    if (kindSel.value) syncLoaderUI();
+  }
+
   div.querySelectorAll('button').forEach((b) => {
     b.addEventListener('click', async () => {
       const act = b.dataset.act;
       if (b.disabled) return;
-      if (act === 'install') install(v.id);
-      else if (act === 'launch') {
+      if (act === 'install') {
+        const kind = kindSel ? kindSel.value : '';
+        // 原版：走原来的安装；选了加载器：一次性把原版+加载器都装上
+        if (!kind) {
+          install(v.id);
+          return;
+        }
+        const lver = verSel ? verSel.value : '';
+        if (!lver) {
+          toast(T('ld.needPick'), true);
+          return;
+        }
+        b.disabled = true;
+        const r = await api('/api/loader/install', { mc: v.id, kind, version: lver });
+        b.disabled = false;
+        if (!r.ok) {
+          toast(r.error || T('ld.fail'), true);
+          return;
+        }
+        toast(T('ld.started', { kind: LOADER_LABEL[kind] || kind }));
+        await refreshState(true);
+      } else if (act === 'launch') {
         await api('/api/config', { config: Object.assign({}, STATE.config, { version: local }) });
         launchWith(local);
       } else if (!v.installed) {
