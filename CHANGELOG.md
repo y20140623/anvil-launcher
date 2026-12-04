@@ -2,6 +2,23 @@
 
 版本号跟 `Cargo.toml` 里的 `version` 一致。
 
+## v0.4.1-beta
+
+修「用 Java 25 启动 26.3 崩溃」。
+
+### 崩溃原因
+- 报错是 `UnsatisfiedLinkError: Failed to locate library: lwjgl.dll`，从 `org.lwjgl.system.Library` 抛到 `NativeLibrariesBootstrap.loadLWJGLSystem`。
+- 26.3 用 LWJGL 3.4.3，原生库改由 Mojang 的 `NativeLibrariesBootstrap` **直接从 classpath 上的 `lwjgl-3.4.3-natives-windows.jar` 里解压** dll，不再依赖预先解压的 `natives` 目录。
+- 启动器拼 classpath 时的去重逻辑按「目录 + 版本号」归并，把 `lwjgl-3.4.3-natives-windows.jar` 当成 `lwjgl-3.4.3.jar` 的重复项丢掉了，classpath 里就没有原生库，dll 自然找不到。
+- 老版本（1.20.x 等）的 natives 是启动器自己解压到 `natives` 目录，所以这个 bug 一直没暴露。
+
+### 修复
+- 去重键改为「group + artifact + 分类器后缀」：`-natives-windows`、`-natives-linux`、`-natives-macos`、`-natives-macos-arm64`、`-natives-windows-arm64` 各自独立成条，不再被主库顶掉。
+- 同一 artifact 不同版本仍按版本号取大的，原有去重行为不变。
+
+### 验证
+- Windows 11 + Java 25（JDK 25.0.5.1）实机启动 26.3：SDL 窗口创建成功、OpenAL 初始化、资源包加载完成并进入主菜单。
+
 ## v0.4.0-beta
 
 第一个公开**测试版**：功能可用，但还可能有 Bug，所以这一版把「出问题怎么告诉我们」做成了内置功能。

@@ -447,11 +447,14 @@ fn mirror_url(cfg: &Config, url: &str) -> String {
 }
 
 pub fn urls_for(cfg: &Config, url: &str) -> Vec<String> {
-    let m = mirror_url(cfg, url);
-    if m != url {
-        vec![m, url.to_string()]
-    } else {
-        vec![url.to_string()]
+    match cfg.mirror_mode() {
+        // 手动选了镜像：镜像放第一位（国内秒下），但镜像里缺个别文件时仍回退官方兜底，
+        // 否则会出现「资源 4 个文件下载失败」这种装到一半报错。
+        "mirror" => {
+            let m = mirror_url(cfg, url);
+            if m != url { vec![m, url.to_string()] } else { vec![url.to_string()] }
+        }
+        _ => vec![url.to_string()],
     }
 }
 
@@ -540,7 +543,8 @@ pub fn install(app: &Arc<App>, id: &str) -> Result<(), String> {
         Some(v) => v,
         None => {
             let mut urls = Vec::new();
-            if cfg.mirror {
+            let mirror_first = cfg.mirror_mode() == "mirror";
+            if mirror_first {
                 urls.push(format!("{}/version/{}/json", MIRROR_BASE, id));
             }
             // 官方清单里查对应 url
@@ -627,7 +631,7 @@ pub fn install(app: &Arc<App>, id: &str) -> Result<(), String> {
     if let Some(dl) = &vj.downloads {
         if let Some(c) = &dl.client {
             let mut urls = Vec::new();
-            if cfg.mirror {
+            if cfg.mirror_mode() == "mirror" {
                 urls.push(format!("{}/version/{}/client", MIRROR_BASE, id));
             }
             urls.extend(urls_for(&cfg, &c.url));
@@ -1283,29 +1287,45 @@ fn java_exe_name() -> &'static str {
     }
 }
 
-/// classpath 去重：把 <group...>/<artifact>/<version>/<artifact>-<version>.jar
-/// 归一成 group+artifact 作为键，冲突时留版本号更大的。
+/// classpath 条目归一化键：group/artifact + 分类器后缀（natives-windows 等）。
+/// 同一个 artifact 的主 jar 和 natives jar 必须当成两条，否则 natives 会被去重逻辑丢掉，
+/// 导致 LWJGL 3.4 的 NativeLibrariesBootstrap 在 classpath 上找不到 lwjgl.dll。
+fn cp_key(e: &str) -> String {
+    let parts: Vec<&str> = e.split('/').collect();
+    if parts.len() < 3 {
+        return e.to_string();
+    }
+    let artifact = parts[parts.len() - 3];
+    let group = parts[..parts.len() - 3].join("/");
+    let ver = parts[parts.len() - 2];
+    let fname = parts[parts.len() - 1]
+        .trim_end_matches(".jar")
+        .trim_end_matches(".JAR");
+    let stem = format!("{}-{}", artifact, ver);
+    let classifier = fname.strip_prefix(stem.as_str()).unwrap_or("");
+    format!("{}/{}{}", group, artifact, classifier)
+}
+
+fn cp_version(e: &str) -> String {
+    let parts: Vec<&str> = e.split('/').collect();
+    if parts.len() >= 3 {
+        parts[parts.len() - 2].to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// classpath 去重：按 group+artifact+分类器 归并，冲突时留版本号更大的。
 fn dedupe_classpath(mut entries: Vec<String>) -> Vec<String> {
     use std::collections::HashMap;
     let mut best: HashMap<String, (String, String)> = HashMap::new(); // key -> (version, path)
-    let mut order: Vec<String> = Vec::new();
     for e in &entries {
-        let parts: Vec<&str> = e.split('/').collect();
-        if parts.len() < 3 {
-            best.entry(e.clone()).or_insert((String::new(), e.clone()));
-            order.push(e.clone());
-            continue;
-        }
-        // 倒数第三段是 artifact，前三段到 artifact 的拼接是分组键
-        let artifact = parts[parts.len() - 3];
-        let group = parts[..parts.len() - 3].join("/");
-        let key = format!("{}/{}", group, artifact);
-        let ver = parts[parts.len() - 2].to_string();
+        let key = cp_key(e);
+        let ver = cp_version(e);
         match best.get(&key) {
-            Some((v, _)) if v.len() > 0 && cmp_version(v, &ver) >= 0 => {}
+            Some((v, _)) if !v.is_empty() && cmp_version(v, &ver) >= 0 => {}
             _ => {
-                best.insert(key.clone(), (ver, e.clone()));
-                order.push(key);
+                best.insert(key, (ver, e.clone()));
             }
         }
     }
@@ -1313,12 +1333,7 @@ fn dedupe_classpath(mut entries: Vec<String>) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for e in entries.drain(..) {
-        let parts: Vec<&str> = e.split('/').collect();
-        let key = if parts.len() < 3 {
-            e.clone()
-        } else {
-            format!("{}/{}", parts[..parts.len() - 3].join("/"), parts[parts.len() - 3])
-        };
+        let key = cp_key(&e);
         if let Some((_, p)) = best.get(&key) {
             if p == &e && seen.insert(key.clone()) {
                 out.push(e);
