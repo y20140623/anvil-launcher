@@ -1,0 +1,49 @@
+name: build
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install mingw-w64
+        run: sudo apt-get update -qq && sudo apt-get install -y mingw-w64
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+
+      - name: Build launcher (Windows GUI)
+        env:
+          CC_x86_64_pc_windows_gnu: x86_64-w64-mingw32-gcc
+          AR_x86_64_pc_windows_gnu: x86_64-w64-mingw32-ar
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
+        run: cargo build --release --target x86_64-pc-windows-gnu --features windows-webview
+
+      - name: Build single-file bootstrap
+        env:
+          CC_x86_64_pc_windows_gnu: x86_64-w64-mingw32-gcc
+          AR_x86_64_pc_windows_gnu: x86_64-w64-mingw32-ar
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
+        run: |
+          mkdir -p sfx-bootstrap/res
+          cp target/x86_64-pc-windows-gnu/release/AnvilLauncher.exe sfx-bootstrap/res/launcher.exe
+          cd sfx-bootstrap
+          cargo build --release --target x86_64-pc-windows-gnu
+
+      - name: Collect artifacts
+        run: |
+          mkdir -p out
+          cp target/x86_64-pc-windows-gnu/release/AnvilLauncher.exe out/AnvilLauncher.exe
+          cp sfx-bootstrap/target/x86_64-pc-windows-gnu/release/AnvilLauncher.exe "out/Anvil Launcher.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anvil-launcher-windows
+          path: out/*
