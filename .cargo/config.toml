@@ -1,0 +1,5 @@
+# Windows 交叉编译必须用静态 CRT。
+# 动态 CRT（默认）编出来的 exe 在部分 Windows 11 上初始化阶段就会
+# 0xc0000005（BEX64 / DEP）崩溃，表现为双击无反应、连日志都不写。
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "target-feature=+crt-static"]

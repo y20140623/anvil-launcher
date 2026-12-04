@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anvil Launcher</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="app">
+  <!-- 左侧栏 -->
+  <aside class="side">
+    <div class="brand">
+      <img class="creeper" src="/icon.png" alt="Anvil Launcher" draggable="false">
+      <div>
+        <div class="brand-t">ANVIL</div>
+        <div class="brand-s" data-i18n="brand.sub">LAUNCHER · 铁砧启动器</div>
+      </div>
+    </div>
+
+    <!-- 账号卡片 -->
+    <div class="side-card account-card">
+      <div class="avatar" id="avatar">
+        <img id="avatar-img" alt="头像" draggable="false">
+      </div>
+      <div class="acc-meta">
+        <div class="acc-name" id="acc-name" data-i18n="acc.offline">离线模式</div>
+      </div>
+      <button class="login-btn" id="ms-login-btn" data-i18n="acc.signin">微软账号登录</button>
+    </div>
+
+    <!-- 当前版本卡片 -->
+    <div class="side-card version-card">
+      <div class="vc-icon">
+        <img class="vc-ico" id="side-ico" src="/grass.png" alt="">
+      </div>
+      <div class="vc-meta">
+        <div class="vc-label" data-i18n="ver.current">当前版本</div>
+        <div class="vc-version" id="side-version" data-i18n="ver.none">未选择</div>
+      </div>
+      <button class="vc-gear" data-tab="settings" data-i18n-title="nav.settings" title="版本与启动设置">⚙</button>
+    </div>
+
+    <nav class="nav">
+      <button class="nav-item active" data-tab="home">
+        <span class="ni-icon">▶</span><span data-i18n="nav.launch">启动</span>
+      </button>
+      <button class="nav-item" data-tab="versions">
+        <span class="ni-icon">⬇</span><span data-i18n="nav.download">下载</span>
+      </button>
+      <button class="nav-item" data-tab="settings">
+        <span class="ni-icon">⚙</span><span data-i18n="nav.settings">设置</span>
+      </button>
+      <button class="nav-item" data-tab="logs">
+        <span class="ni-icon">☰</span><span data-i18n="nav.logs">日志</span>
+      </button>
+    </nav>
+
+    <div class="side-foot">
+      <span id="app-ver">v0.2.0</span>
+      <span class="dim" data-i18n="foot.desc">Rust 写成的第三方启动器</span>
+      <span class="dim foot-legal" data-i18n="foot.legal">非官方产品，与 Mojang / Microsoft 无关</span>
+    </div>
+  </aside>
+
+  <!-- 右侧主区 -->
+  <main class="main">
+    <div class="bg-layer" aria-hidden="true"></div>
+
+    <div class="topbar">
+      <div class="dot" id="status-dot"></div>
+      <div class="status-text" id="status-text" data-i18n="status.ready">就绪</div>
+      <div class="spacer"></div>
+      <div class="chip" id="java-chip">Java: …</div>
+      <div class="chip" id="os-chip">—</div>
+    </div>
+
+    <!-- 启动页（HMCL 风格：背景大图 + 左下配置卡 + 右下启动坞） -->
+    <section class="tab-page" id="page-home">
+      <div class="home-stage">
+
+        <!-- 左侧配置玻璃卡 -->
+        <div class="home-panel">
+          <div class="hp-title">ANVIL <b>LAUNCHER</b></div>
+          <div class="hp-sub" id="hero-sub" data-i18n="home.sub">选择版本，点一下按钮进入方块世界</div>
+
+          <div class="ms-panel hidden" id="ms-panel">
+            <div class="ms-code" id="ms-code">······</div>
+            <div class="ms-uri" id="ms-uri"></div>
+            <div class="ms-status" id="ms-status"></div>
+            <div class="btn-row">
+              <button class="ghost-btn" id="ms-open-link" data-i18n="ms.open">打开登录链接</button>
+              <button class="ghost-btn" id="ms-copy-code" data-i18n="ms.copy">复制口令</button>
+              <button class="ghost-btn" id="ms-cancel" data-i18n="ms.cancel">取消</button>
+            </div>
+          </div>
+
+          <div class="glass-card">
+            <div class="field-row">
+              <label class="field">
+                <span data-i18n="field.version">游戏版本</span>
+                <div class="vs-wrap">
+                  <img class="vs-ico" src="/grass.png" alt="">
+                  <select id="version-select"></select>
+                  <span class="vs-caret">▾</span>
+                </div>
+              </label>
+              <label class="field">
+                <span data-i18n="field.player">玩家名</span>
+                <input id="player-input" maxlength="16" spellcheck="false">
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="info-strip">
+            <div class="info-cell"><div class="k" data-i18n="info.dir">游戏目录</div><div class="v" id="info-dir">—</div></div>
+            <div class="info-cell"><div class="k" data-i18n="info.type">版本类型</div><div class="v" id="info-type">—</div></div>
+            <div class="info-cell"><div class="k" data-i18n="info.player">玩家</div><div class="v" id="info-player">—</div></div>
+          </div>
+
+        <!-- 右上版本详情浮卡 -->
+        <div class="meta-float">
+          <div class="mc-head" data-i18n="meta.title">版本详情</div>
+          <div class="meta-rows" id="version-meta">
+            <div class="meta-row"><span>—</span></div>
+          </div>
+        </div>
+
+        <!-- 隐藏的迷你控制台（日志仍写入，界面只在日志页展示） -->
+        <div class="console small hidden" id="mini-console"></div>
+
+        <!-- 右下启动坞 -->
+        <div class="launch-dock">
+          <div class="dock-progress">
+            <div class="dp-top">
+              <div class="dp-stage" id="task-stage" data-i18n="dock.noTask">当前没有任务</div>
+              <div class="dp-pct" id="task-pct"></div>
+            </div>
+            <div class="bar"><div class="bar-fill" id="bar-fill"></div></div>
+            <div class="dp-meta">
+              <span class="dp-speed" id="task-speed"></span>
+              <span id="task-bytes"></span>
+              <span id="task-count"></span>
+              <span id="task-eta"></span>
+            </div>
+            <div class="dp-error" id="task-error"></div>
+          </div>
+          <div class="dock-actions">
+            <div class="dock-side">
+              <button class="dock-chip" id="manage-btn" data-i18n-title="dock.manageTitle" title="管理已安装的版本" data-i18n="dock.manage">管理版本</button>
+              <button class="dock-chip" id="install-current-btn" data-i18n="dock.complete" data-i18n-title="dock.completeTitle" title="下载/补全该版本所需文件">补全文件</button>
+              <button class="dock-chip danger" id="kill-btn" data-i18n="dock.kill" data-i18n-title="dock.killTitle" title="结束正在运行的游戏">结束游戏</button>
+            </div>
+            <button class="big-btn" id="launch-btn">
+              <span class="big-btn-t" data-i18n="dock.launch">启动游戏</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 下载（PCL2 风格） -->
+    <section class="tab-page hidden pcl-page" id="page-versions">
+      <div class="pcl-wrap">
+        <div class="pcl-tabs dl-mode" id="dl-mode">
+          <button class="pcl-tab active" data-mode="version" data-i18n="dl.versions">游戏版本</button>
+          <button class="pcl-tab" data-mode="resource" data-i18n="dl.resources">资源下载</button>
+        </div>
+
+        <div id="version-section">
+        <div class="dl-task hidden" id="dl-task">
+          <div class="dl-task-top">
+            <span class="dl-task-title" id="dl-task-title"></span>
+            <span class="dl-task-pct" id="dl-task-pct"></span>
+          </div>
+          <div class="bar"><div class="bar-fill" id="dl-bar-fill"></div></div>
+          <div class="dl-task-meta" id="dl-task-meta"></div>
+        </div>
+        <div class="pcl-search-card">
+          <div class="pcl-search">
+            <input id="version-search" data-i18n-ph="dl.searchVer" placeholder="搜索版本，例如 1.20.1 / 1.21.5" spellcheck="false">
+            <button class="pcl-btn" id="refresh-manifest" data-i18n="dl.refresh">刷新清单</button>
+          </div>
+          <div class="pcl-tabs" id="version-tabs">
+            <button class="pcl-tab active" data-group="all" data-i18n="dl.all">全部</button>
+            <button class="pcl-tab" data-group="release" data-i18n="dl.release">正式版</button>
+            <button class="pcl-tab" data-group="snapshot" data-i18n="dl.snapshot">快照版</button>
+            <button class="pcl-tab" data-group="old" data-i18n="dl.old">远古版本</button>
+            <button class="pcl-tab" data-group="installed" data-i18n="dl.installed">已安装</button>
+          </div>
+        </div>
+        <div class="pcl-hint" data-i18n="dl.verHint">已安装的版本可直接启动；未安装的点“安装”会自动补全全部依赖与资源文件。</div>
+        <div class="pcl-list" id="version-list">
+          <div class="pcl-empty" data-i18n="dl.loading">正在加载版本清单…</div>
+        </div>
+        </div>
+
+        <div id="mod-section" class="hidden">
+        <div class="pcl-mod-head" data-i18n="dl.resources">资源下载</div>
+        <div class="pcl-search-card">
+          <div class="pcl-search">
+            <input id="mod-search" data-i18n-ph="dl.searchRes" placeholder="搜索资源，例如 sodium / 光影 / 数据包" spellcheck="false">
+            <button class="pcl-btn primary" id="mod-search-btn" data-i18n="dl.search">搜索</button>
+          </div>
+          <div class="pcl-tabs" id="mod-tabs">
+            <button class="pcl-tab active" data-kind="mod" data-i18n="dl.mod">模组</button>
+            <button class="pcl-tab" data-kind="resourcepack" data-i18n="dl.resourcepack">资源包</button>
+            <button class="pcl-tab" data-kind="shader" data-i18n="dl.shader">光影包</button>
+            <button class="pcl-tab" data-kind="datapack" data-i18n="dl.datapack">数据包</button>
+            <button class="pcl-tab" data-kind="modpack" data-i18n="dl.modpack">整合包</button>
+          </div>
+        </div>
+        <div class="pcl-hint" id="mod-hint" data-i18n="dl.modHint">这里展示全部模组与资源，不按当前版本过滤；点安装时会自动匹配可用文件。</div>
+        <div class="pcl-list" id="mod-list">
+          <div class="pcl-empty" data-i18n="dl.needKeyword">输入关键词后点搜索</div>
+        </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 世界（本地存档） -->
+    <!-- 版本管理（PCL 风格：版本 / 世界 两个分区） -->
+    <section class="tab-page hidden pcl-page" id="page-manage">
+      <div class="pcl-wrap">
+        <div class="pcl-tabs mg-mode" id="mg-mode">
+          <button class="pcl-tab active" data-mg="versions" data-i18n="mg.versions">版本</button>
+          <button class="pcl-tab" data-mg="worlds" data-i18n="mg.worlds">世界</button>
+        </div>
+
+        <div id="mg-versions">
+          <div class="worlds-head">
+            <div class="worlds-title">
+              <div class="pcl-mod-head" data-i18n="mg.list">已安装的版本</div>
+              <div class="pcl-hint" id="mg-dir-hint"></div>
+            </div>
+            <div class="worlds-actions">
+              <button class="pcl-btn" id="mg-refresh" data-i18n="mg.refresh">刷新</button>
+              <button class="pcl-btn ghost" id="mg-open-dir" data-i18n="mg.openDir">打开版本目录</button>
+            </div>
+          </div>
+          <div class="pcl-hint" data-i18n="mg.hint">点任意一张卡片即可切换成当前版本；卡片右侧按钮只作用于该版本自己。</div>
+          <div class="loader-card" id="loader-card">
+            <div class="loader-title" data-i18n="ld.title">安装模组加载器</div>
+            <div class="loader-row">
+              <label class="loader-field"><span data-i18n="ld.mc">游戏版本</span><select id="loader-mc"></select></label>
+              <label class="loader-field"><span data-i18n="ld.kind">加载器</span>
+                <select id="loader-kind">
+                  <option value="fabric">Fabric</option>
+                  <option value="quilt">Quilt</option>
+                  <option value="forge">Forge</option>
+                  <option value="neoforge">NeoForge</option>
+                </select>
+              </label>
+              <label class="loader-field"><span data-i18n="ld.ver">加载器版本</span><select id="loader-ver"></select></label>
+              <button class="pcl-btn primary" id="loader-install" data-i18n="ld.install">安装</button>
+            </div>
+            <div class="pcl-hint" id="loader-hint" data-i18n="ld.hint">装好后自动出现在版本列表并切为当前；Fabric 装不了说明原版还没装，会先自动补装原版。</div>
+          </div>
+          <div class="pcl-list" id="mg-list">
+            <div class="pcl-empty" data-i18n="mg.loading">正在读取版本…</div>
+          </div>
+        </div>
+
+        <div id="mg-worlds" class="hidden">
+          <div class="worlds-head">
+            <div class="worlds-title">
+              <div class="pcl-mod-head" data-i18n="world.title">世界</div>
+              <div class="pcl-hint" id="world-dir-hint"></div>
+            </div>
+            <div class="worlds-actions">
+              <button class="pcl-btn primary" id="world-import" data-i18n="world.import">导入世界包</button>
+              <button class="pcl-btn" id="world-refresh" data-i18n="world.refresh">刷新</button>
+              <button class="pcl-btn ghost" id="world-open-dir" data-i18n="world.openDir">打开存档目录</button>
+            </div>
+          </div>
+          <div class="pcl-hint" data-i18n="world.hint">列出游戏目录 saves 下的所有世界：原版、模组、旧版本存档都能识别，点图标可直接打开对应文件夹。</div>
+          <div class="pcl-list" id="world-list">
+            <div class="pcl-empty" data-i18n="world.loading">正在读取存档…</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 设置 -->
+    <section class="tab-page hidden" id="page-settings">
+      <div class="section-head"><h2 data-i18n="set.title">设置</h2></div>
+      <div class="settings-grid">
+        <div class="panel">
+          <h3 data-i18n="set.java">Java 运行时</h3>
+          <label class="field">
+            <span data-i18n="set.javaPath">java 可执行文件路径</span>
+            <input id="java-input" spellcheck="false" data-i18n-ph="set.javaPlaceholder" placeholder="留空则自动查找">
+          </label>
+          <div class="btn-row">
+            <button class="ghost-btn" id="detect-java" data-i18n="set.detect">自动检测</button>
+            <button class="ghost-btn" id="apply-java" data-i18n="set.apply">应用</button>
+          </div>
+          <div class="hint" id="java-hint">—</div>
+          <div class="pcl-mod-head" style="margin-top:14px" data-i18n="set.javaDlTitle">下载 Java 运行环境</div>
+          <div class="btn-row">
+            <button class="ghost-btn" id="java-dl-8" type="button">Java 8</button>
+            <button class="ghost-btn" id="java-dl-17" type="button">Java 17</button>
+            <button class="ghost-btn" id="java-dl-21" type="button">Java 21</button>
+            <button class="ghost-btn" id="java-dl-25" type="button">Java 25</button>
+          </div>
+          <div class="hint" id="java-dl-hint" data-i18n="set.javaDlHint">下载后自动解压到启动器目录并切换，不用装到系统里</div>
+          <div class="java-list" id="java-list"></div>
+        </div>
+
+        <div class="panel">
+          <h3 data-i18n="set.mem">内存与进程</h3>
+          <label class="check"><input type="radio" name="mem-mode" id="mem-mode-auto" value="auto"><span data-i18n="set.memAuto">自动分配内存（推荐）</span></label>
+          <label class="check"><input type="radio" name="mem-mode" id="mem-mode-custom" value="custom"><span data-i18n="set.memCustom">自定义：预留内存给其他程序</span></label>
+          <div class="field" id="mem-custom-box" style="margin-top:10px">
+            <span data-i18n="set.reserve">预留其他程序</span> <em id="mem-res-label">2 GB</em>
+            <input type="range" id="mem-res-range" min="512" max="8192" step="512">
+            <div class="hint" id="mem-estimate">—</div>
+          </div>
+          <label class="field" style="margin-top:10px">
+            <span data-i18n="set.priority">游戏进程优先级</span>
+            <select id="priority-select">
+              <option value="idle" data-i18n="set.prio.idle">低（后台）</option>
+              <option value="below_normal" data-i18n="set.prio.below">低于正常</option>
+              <option value="normal" selected data-i18n="set.prio.normal">正常</option>
+              <option value="above_normal" data-i18n="set.prio.above">高于正常</option>
+              <option value="high" data-i18n="set.prio.high">高</option>
+            </select>
+          </label>
+          <div class="btn-row" style="margin-top:12px">
+            <button class="ghost-btn" id="mem-opt-btn" data-i18n="set.optNow">立即优化内存</button>
+            <span class="hint" id="mem-opt-hint" data-i18n="set.optNeverText">上次优化：未执行</span>
+          </div>
+          <div class="btn-row" style="margin-top:14px">
+            <button class="auto-opt-btn" id="auto-opt-btn" type="button" data-i18n="set.autoOpt">启动游戏时自动内存优化</button>
+          </div>
+          <div class="hint" id="auto-opt-hint" data-i18n="set.autoOptOn">开：点「启动游戏」会先腾内存 → 再按剩余内存分配 → 最后启动</div>
+        </div>
+
+        <div class="panel">
+          <h3 data-i18n="set.window">窗口</h3>
+          <div class="field-row">
+            <label class="field"><span data-i18n="set.width">宽度</span><input type="number" id="width-input" min="320" max="7680"></label>
+            <label class="field"><span data-i18n="set.height">高度</span><input type="number" id="height-input" min="240" max="4320"></label>
+          </div>
+          <label class="check"><input type="checkbox" id="fullscreen-input"><span data-i18n="set.fullscreen">全屏启动</span></label>
+        </div>
+
+        <div class="panel">
+          <h3 data-i18n="set.wall">背景壁纸</h3>
+          <div class="wall-grid" id="wall-grid"></div>
+          <div class="btn-row">
+            <button class="ghost-btn" id="pick-wall" data-i18n="set.pickWall">选择本地图片 / 动态壁纸</button>
+          </div>
+          <div class="hint" id="wall-hint" data-i18n="set.wallHint">支持 jpg / png / webp / gif / mp4 / webm，选中即生效</div>
+        </div>
+
+        <div class="panel">
+          <h3 data-i18n="set.adv">高级</h3>
+          <label class="field">
+            <span data-i18n="set.clientId">Microsoft 客户端 ID（Azure 应用注册里的公共客户端 ID；留空则正版登录不可用）</span>
+            <input id="ms-clientid-input" spellcheck="false" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
+            <span class="field-hint" data-i18n="set.clientIdHint">自建 Azure 应用需先通过 Mojang 应用审核；未通过时在线登录会返回 Invalid app registration。不要填别人的 ID。</span>
+          </label>
+          <label class="field">
+            <span data-i18n="set.updateRepo">自动更新地址（owner/repo，或一个 JSON 清单地址；留空则不检查）</span>
+            <input id="update-repo-input" spellcheck="false" placeholder="yourname/anvil-launcher">
+            <span class="field-hint" data-i18n="set.updateRepoHint">GitHub 打不开的玩家，可以把 {"version":"0.3.0","url":"下载直链"} 放到任意国内能访问的地址，这里填那个地址。</span>
+            <div class="row-inline">
+              <button class="ghost-btn" type="button" id="update-check-btn" data-i18n="set.checkUpdate">检查更新</button>
+              <span class="hint" id="update-hint"></span>
+            </div>
+          </label>
+          <label class="field">
+            <span data-i18n="set.jvm">JVM 参数（空格分隔）</span>
+            <textarea id="jvm-input" rows="3" spellcheck="false" wrap="off" class="jvm-box"></textarea>
+          </label>
+          <div class="mirror-line">
+            <span class="mirror-label" data-i18n="set.mirrorAuto">下载源：启动时自动测速，选最快节点</span>
+            <button class="ghost-btn sm" id="mirror-probe" type="button" data-i18n="set.mirrorProbe">重新测速</button>
+          </div>
+          <div class="hint" id="mirror-hint">—</div>
+          <label class="check"><input type="checkbox" id="assets-input"><span data-i18n="set.assets">安装时下载音效/材质资源</span></label>
+        </div>
+
+        <div class="panel">
+          <h3 data-i18n="set.dirs">目录</h3>
+          <label class="field">
+            <span data-i18n="set.gamedir">.minecraft 路径</span>
+            <input id="gamedir-input" spellcheck="false">
+          </label>
+          <div class="btn-row">
+            <button class="ghost-btn" id="open-game" data-i18n="set.openGame">打开游戏目录</button>
+            <button class="ghost-btn" id="open-logs" data-i18n="set.openLogs">打开日志目录</button>
+          </div>
+          <label class="check"><input type="checkbox" id="isolate-input"><span data-i18n="set.isolate">实例隔离：每个版本用独立的存档 / 模组 / 配置目录</span></label>
+          <div class="hint" data-i18n="set.isolateHint">开启后运行目录是 .minecraft/instances/版本名，库和资源仍然共用，互不冲突</div>
+          <div class="btn-row">
+            <button class="save-btn" id="save-settings" data-i18n="set.save">保存设置</button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h3 data-i18n="set.lang">语言 / Language</h3>
+          <div class="lang-switch" id="lang-switch">
+            <button class="lang-pill" data-lang="zh" type="button">简体中文</button>
+            <button class="lang-pill" data-lang="en" type="button">English</button>
+          </div>
+          <div class="hint" data-i18n="set.langHint">切换后立即生效，不需要重启启动器</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 日志 -->
+    <section class="tab-page hidden" id="page-logs">
+      <div class="section-head">
+        <h2 data-i18n="logs.title">控制台日志</h2>
+        <div class="section-tools">
+          <button class="ghost-btn" id="clear-logs" data-i18n="logs.clear">清空</button>
+          <button class="ghost-btn" id="open-logs2" data-i18n="logs.open">打开 logs 目录</button>
+        </div>
+      </div>
+      <div class="crash-card hidden" id="crash-card">
+        <div class="crash-head">
+          <div class="crash-badge" id="crash-badge">崩溃</div>
+          <div class="crash-title" id="crash-title">—</div>
+          <button class="pcl-btn ghost" id="crash-close" type="button">×</button>
+        </div>
+        <div class="crash-advice" id="crash-advice">—</div>
+        <div class="crash-evidence" id="crash-evidence"></div>
+      </div>
+      <div class="console full" id="console"></div>
+    </section>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+
+<!-- 首次启动：语言选择 -->
+<div class="lang-gate hidden" id="lang-gate">
+  <div class="lang-card">
+    <div class="lang-logo">ANVIL <b>LAUNCHER</b></div>
+    <div class="lang-title">选择界面语言 · Choose your language</div>
+    <div class="lang-sub">之后可在「设置 → 语言」随时切换 · You can change it later in Settings → Language</div>
+    <div class="lang-btns">
+      <button class="lang-choice" data-lang="zh" type="button">
+        <span class="lc-main">简体中文</span>
+        <span class="lc-sub">Chinese (Simplified)</span>
+      </button>
+      <button class="lang-choice" data-lang="en" type="button">
+        <span class="lc-main">English</span>
+        <span class="lc-sub">English</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+  <!-- 崩溃诊断弹窗：人话说明 + 分步指引 + 一键修复 -->
+  <div class="modal-mask hidden" id="crash-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <div class="modal-ico">⚠</div>
+        <div>
+          <div class="modal-title" id="cm-title">—</div>
+          <div class="modal-sub" id="cm-sub"></div>
+        </div>
+      </div>
+      <div class="modal-body">
+        <p class="modal-what" id="cm-what"></p>
+        <ol class="modal-steps" id="cm-steps"></ol>
+        <details class="modal-raw">
+          <summary data-i18n="cm.raw">技术细节（给懂的人看）</summary>
+          <pre id="cm-evidence"></pre>
+        </details>
+      </div>
+      <div class="modal-actions">
+        <button class="ghost-btn" id="cm-openlog" data-i18n="cm.openLog">打开日志</button>
+        <button class="pcl-btn primary hidden" id="cm-fix">一键补全</button>
+        <button class="ghost-btn" id="cm-ok" data-i18n="cm.ok">知道了</button>
+      </div>
+    </div>
+  </div>
+
+<script src="/i18n.js"></script>
+<script src="/app.js"></script>
+
+</body>
+</html>

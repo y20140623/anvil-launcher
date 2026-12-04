@@ -1,0 +1,27 @@
+# 编译产物
+/target
+/sfx-bootstrap/target
+**/*.rs.bk
+
+# SFX 引导器内嵌的主程序（构建时从主工程拷过来，不入库）
+/sfx-bootstrap/res/launcher.exe
+
+# 发行包（走 Releases，不进版本库）
+/dist
+*.zip
+
+# 本地配置与账号（含 client id、令牌、玩家名，绝不入库）
+launcher.json
+accounts.json
+launcher.log
+
+# 界面截图（含本机玩家名与 UUID，本地留存）
+/screenshots
+
+# WebView2 数据与自定义壁纸
+webview-data/
+wallpapers/
+
+# 系统垃圾
+.DS_Store
+Thumbs.db

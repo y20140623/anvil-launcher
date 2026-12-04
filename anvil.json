@@ -1,0 +1,6 @@
+{
+  "version": "0.2.0",
+  "url": "https://gitee.com/你的用户名/anvil-launcher/releases/download/v0.2.0/AnvilLauncher.exe",
+  "sha256": "把这个 exe 的 sha256 填在这里（可选，但强烈建议）",
+  "notes": "首个公开版本"
+}
