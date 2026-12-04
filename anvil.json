@@ -1,6 +1,6 @@
 {
-  "version": "0.4.1-beta",
-  "url": "https://github.com/y20140623/anvil-launcher/releases/download/v0.4.1-beta/AnvilLauncher-Single.exe",
-  "sha256": "c4c9793f5f821d95a34664a2ee1da05bdc76db21643088cb8a53d3c199d0953e",
-  "notes": "修复 Java 25 启动 26.3 崩溃（LWJGL 原生库被误删）"
+  "version": "0.4.2-beta",
+  "url": "https://github.com/y20140623/anvil-launcher/releases/download/v0.4.2-beta/AnvilLauncher-Single.exe",
+  "sha256": "2cdce48d5951eb29eae8924bbfe2f24c28f9fdde6416640eed8f113bbeba6094",
+  "notes": "修复「发现新版本」提示条遮挡首页版本/玩家/内存那一行"
 }

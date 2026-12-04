@@ -981,25 +981,37 @@ function bindControls() {
 
 /* ---------------- 自动更新提示条 ---------------- */
 let ubDismissed = '';
+/** 提示条显隐后重算布局：把提示条高度写给 .home-stage，左侧配置卡据此下移，避免被盖住 */
+function syncBannerLayout() {
+  const bar = $('#update-banner');
+  const stage = document.querySelector('.home-stage');
+  if (!bar || !stage) return;
+  const on = !bar.classList.contains('hidden');
+  stage.classList.toggle('has-banner', on);
+  stage.style.setProperty('--ub-h', on ? (bar.offsetHeight + 12) + 'px' : '0px');
+}
+
 function renderUpdateBanner(st) {
   const bar = $('#update-banner');
   if (!bar) return;
   const u = st.update;
-  if (!u || !u.has_update || !u.latest) { bar.classList.add('hidden'); return; }
-  if (ubDismissed === u.latest) { bar.classList.add('hidden'); return; }
+  if (!u || !u.has_update || !u.latest) { bar.classList.add('hidden'); syncBannerLayout(); return; }
+  if (ubDismissed === u.latest) { bar.classList.add('hidden'); syncBannerLayout(); return; }
   $('#ub-title').textContent = T('ub.newVer', { ver: u.latest });
   const notes = (u.notes || '').split('\n')[0].trim();
   $('#ub-notes').textContent = notes ? '· ' + notes.slice(0, 80) : '';
   bar.classList.remove('hidden');
+  syncBannerLayout();
 }
 function bindUpdateBanner() {
   const upd = $('#ub-update');
   if (!upd) return;
+  window.addEventListener('resize', syncBannerLayout);
   upd.addEventListener('click', async () => {
     upd.disabled = true;
     toast(T('ub.updating'));
     const r = await api('/api/update/download', {});
-    if (r && r.ok) { toast(T('ub.updated')); $('#update-banner').classList.add('hidden'); }
+    if (r && r.ok) { toast(T('ub.updated')); $('#update-banner').classList.add('hidden'); syncBannerLayout(); }
     else { toast(T('ub.failed', { error: (r && r.error) || '' }), true); upd.disabled = false; }
   });
   $('#ub-notes-btn').addEventListener('click', async () => {
@@ -1010,6 +1022,7 @@ function bindUpdateBanner() {
     const u = (STATE && STATE.update) || {};
     ubDismissed = u.latest || '';
     $('#update-banner').classList.add('hidden');
+    syncBannerLayout();
   });
 }
 

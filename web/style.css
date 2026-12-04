@@ -1111,3 +1111,7 @@ body.dark .beta-tag, body.dark .beta-pill,
 .update-banner .ub-title { font-weight: 700; font-size: 14px; }
 .update-banner .ub-notes { font-size: 12px; opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .update-banner .ub-actions { display: flex; gap: 8px; flex-shrink: 0; align-items: center; }
+/* 提示条出现时左侧配置卡整体下移：配置卡是 absolute top:0，不挪就会盖住
+   「版本 · 玩家 · 内存」那一行（v0.4.1 的 UI bug）。--ub-h 由 app.js 按提示条实际高度写入。 */
+.home-stage.has-banner .home-panel { top: var(--ub-h, 68px); }
+
