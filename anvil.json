@@ -1,6 +1,6 @@
 {
   "version": "0.4.4-beta",
-  "url": "https://github.com/y20140623/anvil-launcher/releases/download/v0.4.3-beta/AnvilLauncher-Single.exe",
-  "sha256": "809dce583848c7d69b9aba487c8530530ed36f27b90333ef0156b096eab9159e",
-  "notes": "布局自检用临时清单"
+  "url": "https://github.com/y20140623/anvil-launcher/releases/download/v0.4.4-beta/AnvilLauncher-Single.exe",
+  "sha256": "6b22ac5234272d175341f1d00f609f3f0c3c835e4dcbcaaaf8f25d439b46a4cb",
+  "notes": "更新检测改为读 GitHub 全部 Release（含预发布），不再「发了新版也不提示」；提示条只在真有新版本时出现"
 }

@@ -18,6 +18,30 @@ fn now() -> u64 {
         .unwrap_or(0)
 }
 
+/// 数字版本号比较，容忍 -beta 之类后缀（对外也给挑 Release 用）
+pub fn vnewer(a: &str, b: &str) -> bool {
+    newer(a, b)
+}
+
+/// 从「owner/repo」或清单 URL 里还原出 owner/repo。
+/// 配置项可能被写成 raw.githubusercontent.com/OWNER/REPO/main/anvil.json，
+/// 直接拿它去请求 GitHub API 会 404。
+fn repo_slug(repo: &str) -> String {
+    if !(repo.starts_with("http://") || repo.starts_with("https://")) {
+        return repo.trim_end_matches('/').to_string();
+    }
+    let rest = repo.split("://").nth(1).unwrap_or("");
+    let parts: Vec<&str> = rest.split('/').collect();
+    if parts.len() >= 3 && parts[0].contains("github") {
+        let owner = parts[1];
+        let name = parts[2].trim_end_matches(".git");
+        if !owner.is_empty() && !name.is_empty() {
+            return format!("{}/{}", owner, name);
+        }
+    }
+    DEFAULT_REPO.to_string()
+}
+
 /// 数字版本号比较，容忍 -beta 之类后缀
 fn newer(a: &str, b: &str) -> bool {
     let parse = |s: &str| -> Vec<u64> {
@@ -89,8 +113,69 @@ pub fn check(app: &Arc<App>) -> Value {
         }
     }
 
-    // 2) GitHub API
-    if let Some(v) = fetch_json(&format!("https://api.github.com/repos/{}/releases/latest", repo)) {
+    // 2) GitHub API：拉最近 20 条 Release，自己挑版本号最大的。
+    //    本项目只发 Pre-release，/releases/latest 永远指向很早的正式版，
+    //    用它会导致「明明发了新版却检测不到」。
+    let slug = repo_slug(&repo);
+    if !slug.is_empty() {
+        if let Some(v) = fetch_json(&format!(
+            "https://api.github.com/repos/{}/releases?per_page=20",
+            slug
+        )) {
+            if let Some(list) = v.as_array() {
+                let mut best: Option<(String, String, String, String)> = None;
+                for rel in list {
+                    if rel.get("draft").and_then(|x| x.as_bool()).unwrap_or(false) {
+                        continue;
+                    }
+                    let tag = rel
+                        .get("tag_name")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let ver = tag.trim_start_matches('v').trim().to_string();
+                    if ver.is_empty() {
+                        continue;
+                    }
+                    let better = match &best {
+                        Some(b) => newer(&ver, &b.0),
+                        None => true,
+                    };
+                    if better {
+                        best = Some((
+                            ver,
+                            tag,
+                            rel.get("html_url")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            rel.get("body")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                        ));
+                    }
+                }
+                if let Some((ver, tag, url, notes)) = best {
+                    let out = json!({
+                        "ok": true,
+                        "current": current,
+                        "latest": ver,
+                        "tag": tag,
+                        "url": url,
+                        "notes": notes,
+                        "has_update": newer(&ver, current),
+                        "source": "github",
+                    });
+                    remember(app, &out, &slug);
+                    return out;
+                }
+            }
+        }
+    }
+
+    // 3) 兜底：GitHub API 的 latest
+    if let Some(v) = fetch_json(&format!("https://api.github.com/repos/{}/releases/latest", slug)) {
         let tag = v.get("tag_name").and_then(|x| x.as_str()).unwrap_or("").to_string();
         let latest = tag.trim_start_matches('v').trim().to_string();
         if !latest.is_empty() {
@@ -104,7 +189,7 @@ pub fn check(app: &Arc<App>) -> Value {
                 "has_update": newer(&latest, current),
                 "source": "github",
             });
-            remember(app, &out, &repo);
+            remember(app, &out, &slug);
             return out;
         }
     }

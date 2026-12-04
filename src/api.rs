@@ -1085,133 +1085,9 @@ fn route(app: &Arc<App>, req: &Request) -> Reply {
             Reply::EventStream(rx, snap)
         }
         ("GET", "/api/update/check") => {
-            let cfg = app.config.lock().unwrap().clone();
-            let repo = cfg.update_repo.trim().to_string();
-            if repo.is_empty() {
-                return Reply::Full(Response::json(json!({
-                    "ok": true, "skipped": true, "reason": "no_repo", "current": env!("CARGO_PKG_VERSION")
-                })));
-            }
-            // 直链清单模式：填的是 http(s) 地址时，拉一个自己托管的小 JSON。
-            // 这是给「GitHub 在国内访问不了」的玩家准备的——换个国内能开的地址就行。
-            if repo.starts_with("http://") || repo.starts_with("https://") {
-                {
-                    let mut w = app.config.lock().unwrap();
-                    w.update_check_at = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_secs())
-                        .unwrap_or(0);
-                    crate::config::save(&w);
-                }
-                let resp = ureq::get(&repo)
-                    .set("User-Agent", "AnvilLauncher")
-                    .timeout(std::time::Duration::from_secs(8))
-                    .call();
-                return match resp {
-                    Ok(r) => {
-                        let v: Value = r.into_json().unwrap_or(Value::Null);
-                        let ver = v
-                            .get("version")
-                            .and_then(|x| x.as_str())
-                            .unwrap_or("")
-                            .trim_start_matches('v')
-                            .trim()
-                            .to_string();
-                        let page = v.get("url").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                        let notes = v.get("notes").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                        if ver.is_empty() {
-                            return Reply::Full(Response::json(json!({
-                                "ok": true,
-                                "current": env!("CARGO_PKG_VERSION"),
-                                "has_update": false,
-                                "error": "manifest_missing_version",
-                            })));
-                        }
-                        Reply::Full(Response::json(json!({
-                            "ok": true,
-                            "current": env!("CARGO_PKG_VERSION"),
-                            "latest": ver,
-                            "tag": format!("v{}", ver),
-                            "url": page,
-                            "notes": notes,
-                            "has_update": version_newer(&ver, env!("CARGO_PKG_VERSION")),
-                        })))
-                    }
-                    Err(e) => Reply::Full(Response::json(json!({
-                        "ok": true,
-                        "current": env!("CARGO_PKG_VERSION"),
-                        "has_update": false,
-                        "error": format!("{}", e),
-                    }))),
-                };
-            }
-            // 只允许 owner/repo 这种形状，别让配置项变成任意 URL 请求器
-            let valid = repo.split('/').count() == 2
-                && repo
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.'));
-            if !valid {
-                return Reply::Full(Response::err(&crate::i18n::t(
-                    "更新地址要写成 owner/repo，或以 http(s):// 开头的 JSON 清单地址",
-                    "Use owner/repo, or a manifest URL starting with http(s)://",
-                )));
-            }
-            {
-                let mut w = app.config.lock().unwrap();
-                w.update_check_at = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
-                crate::config::save(&w);
-            }
-            let url = format!("https://api.github.com/repos/{}/releases/latest", repo);
-            let resp = ureq::get(&url)
-                .set("User-Agent", "AnvilLauncher")
-                .set("Accept", "application/vnd.github+json")
-                .timeout(std::time::Duration::from_secs(8))
-                .call();
-            match resp {
-                Ok(r) => {
-                    let v: serde_json::Value = r.into_json().unwrap_or(json!({}));
-                    let tag = v.get("tag_name").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                    let page = v.get("html_url").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                    let body = v.get("body").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                    let latest = tag.trim_start_matches('v').trim().to_string();
-                    let has_new = version_newer(&latest, env!("CARGO_PKG_VERSION"));
-                    Reply::Full(Response::json(json!({
-                        "ok": true,
-                        "current": env!("CARGO_PKG_VERSION"),
-                        "latest": latest,
-                        "tag": tag,
-                        "url": page,
-                        "notes": body,
-                        "has_update": has_new,
-                    })))
-                }
-                Err(e) => {
-                    // 国内经常连不上 api.github.com（或共享 IP 被限流）。
-                    // 退一步直接请求 releases/latest 那页，看它 302 跳到哪个 tag。
-                    if let Some(tag) = latest_tag_by_redirect(&repo) {
-                        let latest = tag.trim_start_matches('v').trim().to_string();
-                        return Reply::Full(Response::json(json!({
-                            "ok": true,
-                            "current": env!("CARGO_PKG_VERSION"),
-                            "latest": latest,
-                            "tag": tag,
-                            "url": format!("https://github.com/{}/releases", repo),
-                            "notes": "",
-                            "has_update": version_newer(&latest, env!("CARGO_PKG_VERSION")),
-                        })));
-                    }
-                    // 两者都失败：仓库不存在 / 还没发 Release / 网络不通，统一按「暂时查不到」处理
-                    Reply::Full(Response::json(json!({
-                        "ok": true,
-                        "current": env!("CARGO_PKG_VERSION"),
-                        "has_update": false,
-                        "error": format!("{}", e),
-                    })))
-                }
-            }
+            // 统一交给 update::check：清单 → GitHub Releases（含预发布）→ 兜底，
+            // 免得这里和历史逻辑各判一套、结果对不上。
+            Reply::Full(Response::json(crate::update::check(app)))
         }
         ("POST", "/api/update/download") => {
             let cfg = app.config.lock().unwrap().clone();
@@ -1256,8 +1132,9 @@ fn route(app: &Arc<App>, req: &Request) -> Reply {
                     }
                 }
             } else {
-                // owner/repo：从最新 Release 里挑第一个 exe 资产
-                let api = format!("https://api.github.com/repos/{}/releases/latest", src);
+                // owner/repo：本项目只发预发布，releases/latest 会指到很早的正式版，
+                // 所以拉最近 20 条 Release，挑版本号最大且带 .exe 的那条。
+                let api = format!("https://api.github.com/repos/{}/releases?per_page=20", src);
                 let r = ureq::get(&api)
                     .set("User-Agent", "AnvilLauncher")
                     .set("Accept", "application/vnd.github+json")
@@ -1266,13 +1143,32 @@ fn route(app: &Arc<App>, req: &Request) -> Reply {
                 match r {
                     Ok(r) => {
                         let v: Value = r.into_json().unwrap_or(Value::Null);
-                        want_ver = v
-                            .get("tag_name")
-                            .and_then(|x| x.as_str())
-                            .unwrap_or("")
-                            .trim_start_matches('v')
-                            .to_string();
-                        if let Some(list) = v.get("assets").and_then(|a| a.as_array()) {
+                        let empty: Vec<Value> = Vec::new();
+                        let rels = v.as_array().unwrap_or(&empty);
+                        let mut best: Option<&Value> = None;
+                        let mut best_ver = String::new();
+                        for rel in rels {
+                            if rel.get("draft").and_then(|x| x.as_bool()).unwrap_or(false) {
+                                continue;
+                            }
+                            let ver = rel
+                                .get("tag_name")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("")
+                                .trim_start_matches('v')
+                                .to_string();
+                            if ver.is_empty() {
+                                continue;
+                            }
+                            if best.is_none() || crate::update::vnewer(&ver, &best_ver) {
+                                best_ver = ver;
+                                best = Some(rel);
+                            }
+                        }
+                        want_ver = best_ver;
+                        if let Some(list) =
+                            best.and_then(|r| r.get("assets")).and_then(|a| a.as_array())
+                        {
                             if let Some(a) = list.iter().find(|a| {
                                 a.get("name")
                                     .and_then(|n| n.as_str())
