@@ -1,6 +1,6 @@
 {
-  "version": "0.4.2-beta",
-  "url": "https://github.com/y20140623/anvil-launcher/releases/download/v0.4.2-beta/AnvilLauncher-Single.exe",
-  "sha256": "2cdce48d5951eb29eae8924bbfe2f24c28f9fdde6416640eed8f113bbeba6094",
-  "notes": "修复「发现新版本」提示条遮挡首页版本/玩家/内存那一行"
+  "version": "0.4.3-beta",
+  "url": "https://github.com/y20140623/anvil-launcher/releases/download/v0.4.3-beta/AnvilLauncher-Single.exe",
+  "sha256": "809dce583848c7d69b9aba487c8530530ed36f27b90333ef0156b096eab9159e",
+  "notes": "修复没有新版本时提示条也一直显示、并压住右侧版本详情卡"
 }
