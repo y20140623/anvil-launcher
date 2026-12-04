@@ -16,6 +16,7 @@
       <div>
         <div class="brand-t">ANVIL</div>
         <div class="brand-s" data-i18n="brand.sub">LAUNCHER · 铁砧启动器</div>
+        <div class="beta-tag" id="beta-tag">BETA</div>
       </div>
     </div>
 
@@ -408,6 +409,27 @@
             <button class="lang-pill" data-lang="en" type="button">English</button>
           </div>
           <div class="hint" data-i18n="set.langHint">切换后立即生效，不需要重启启动器</div>
+        </div>
+
+        <div class="panel">
+          <h3 data-i18n="fb.title">关于与反馈</h3>
+          <div class="about-ver">
+            <span id="about-version">—</span>
+            <span class="beta-pill" data-i18n="fb.beta">测试版</span>
+          </div>
+          <div class="hint" data-i18n="fb.betaHint">当前是公开测试版，可能有 Bug。遇到问题请告诉我们，附上一份诊断文件最快修好。</div>
+          <div class="btn-row">
+            <button class="save-btn" id="fb-issue" type="button" data-i18n="fb.issue">提交问题（GitHub Issue）</button>
+          </div>
+          <div class="btn-row">
+            <button class="ghost-btn" id="fb-pack" type="button" data-i18n="fb.pack">打包诊断文件</button>
+            <button class="ghost-btn" id="fb-copy" type="button" data-i18n="fb.copy">复制诊断信息</button>
+          </div>
+          <div class="hint" id="fb-hint" data-i18n="fb.hint">诊断只含版本号、系统信息、设置和日志，不含账号密码与令牌</div>
+          <div class="btn-row">
+            <button class="ghost-btn sm" id="fb-repo" type="button" data-i18n="fb.repo">项目主页</button>
+            <button class="ghost-btn sm" id="fb-release" type="button" data-i18n="fb.release">下载新版</button>
+          </div>
         </div>
       </div>
     </section>

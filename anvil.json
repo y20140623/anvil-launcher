@@ -1,6 +1,6 @@
 {
-  "version": "0.3.0",
-  "url": "https://github.com/y20140623/anvil-launcher/releases/download/v0.3.0/AnvilLauncher-Single.exe",
-  "sha256": "56afe8a082943d1ebd0a96dd3179e0040d0c4de58b7d91263965acdd37f68256",
-  "notes": "下载页可直接选加载器，一次装完游戏+加载器"
+  "version": "0.4.0-beta",
+  "url": "https://github.com/y20140623/anvil-launcher/releases/download/v0.4.0-beta/AnvilLauncher-Single.exe",
+  "sha256": "c64daa0443ad85a6f9851bf2f377d9a78c77933a94db52632fea3e876240f253",
+  "notes": "公开测试版：新增关于与反馈（一键提交 Issue/导出诊断），修复 Java 下载证书失败与双击无窗口"
 }

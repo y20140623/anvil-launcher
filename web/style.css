@@ -1052,3 +1052,42 @@ input[type="range"] { accent-color: #7c8cf0; }
 /* 设置页里“按钮 + 状态文字”并排 */
 .row-inline { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
 .foot-legal { display: block; margin-top: 4px; font-size: 10.5px; line-height: 1.45; opacity: .75; }
+
+/* 关于与反馈 / Beta 标识 */
+.beta-tag {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: #8a5a00;
+  background: #ffe6b0;
+  border: 1px solid #f0cd82;
+}
+.beta-pill {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #8a5a00;
+  background: #ffe6b0;
+  border: 1px solid #f0cd82;
+}
+.about-ver {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  margin-bottom: 6px;
+  word-break: break-all;
+}
+body.dark .beta-tag, body.dark .beta-pill,
+.dark .beta-tag, .dark .beta-pill {
+  color: #ffd98a;
+  background: rgba(255, 200, 100, .12);
+  border-color: rgba(255, 200, 100, .35);
+}

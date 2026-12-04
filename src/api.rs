@@ -197,9 +197,11 @@ pub fn handle(app: &Arc<App>, req: &Request) -> Reply {    let path = req.path.a
                 "ok": true,
                 "app": {
                     "name": "Anvil Launcher",
-                    "version": env!("CARGO_PKG_VERSION"),
+                    "version": crate::diag::version_label(),
                     "os": mc::os_name(),
                     "arch": mc::os_arch(),
+                    "beta": true,
+                    "repo": crate::diag::REPO,
                 },
                 "config": cfg,
                 "installed": installed,
@@ -214,6 +216,7 @@ pub fn handle(app: &Arc<App>, req: &Request) -> Reply {    let path = req.path.a
                 },
                 "busy": app.is_busy(),
                 "app_version": app_ver,
+                "app_version_label": crate::diag::version_label(),
                 "update_applied": get_update_applied(),
                 "game_running": running,
                 "last_exit": app.last_exit.lock().unwrap().clone(),
@@ -1375,6 +1378,32 @@ pub fn handle(app: &Arc<App>, req: &Request) -> Reply {    let path = req.path.a
                 "verified": !want_sha.is_empty(),
                 "applied": false,
             })))
+        }
+        ("GET", "/api/feedback") => {
+            Reply::Full(Response::json(json!({
+                "ok": true,
+                "report": crate::diag::report(app),
+                "version": crate::diag::version_label(),
+                "repo": crate::diag::REPO,
+            })))
+        }
+        ("POST", "/api/feedback/pack") => {
+            match crate::diag::pack(app) {
+                Ok(p) => {
+                    if let Some(dir) = p.parent() {
+                        open_path(&dir.to_string_lossy());
+                    }
+                    app.log_t(
+                        format!("诊断文件已生成：{}", p.display()),
+                        format!("Diagnostics written to {}", p.display()),
+                    );
+                    Reply::Full(Response::json(json!({"ok": true, "path": p.to_string_lossy()})))
+                }
+                Err(e) => Reply::Full(Response::err(&crate::i18n::tf(
+                    format!("生成诊断文件失败: {}", e),
+                    format!("Failed to write diagnostics: {}", e),
+                ))),
+            }
         }
         ("POST", "/api/clear_logs") => {
             app.logs.lock().unwrap().clear();

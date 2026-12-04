@@ -358,6 +358,43 @@ pub fn mem_info() -> (u64, u64) {
 
 #[cfg(not(windows))]
 pub fn mem_info() -> (u64, u64) {
+    // Linux：/proc/meminfo 的 MemTotal / MemAvailable（kB）
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(s) = std::fs::read_to_string("/proc/meminfo") {
+            let mut total = 0u64;
+            let mut avail = 0u64;
+            for line in s.lines() {
+                let kb = |l: &str| -> u64 {
+                    l.split_whitespace()
+                        .nth(1)
+                        .and_then(|v| v.parse::<u64>().ok())
+                        .unwrap_or(0)
+                };
+                if line.starts_with("MemTotal:") {
+                    total = kb(line) / 1024;
+                } else if line.starts_with("MemAvailable:") {
+                    avail = kb(line) / 1024;
+                }
+            }
+            if total > 0 {
+                return (total, avail);
+            }
+        }
+    }
+    // macOS：sysctl hw.memsize 拿总量，可用量没有便宜的接口，按总量报
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("sysctl")
+            .args(["-n", "hw.memsize"])
+            .output()
+        {
+            if let Ok(bytes) = String::from_utf8_lossy(&out.stdout).trim().parse::<u64>() {
+                let total = bytes / 1048576;
+                return (total, total);
+            }
+        }
+    }
     (0, 0)
 }
 

@@ -590,7 +590,7 @@ async function refreshState(light) {
   LAST_RUNNING = !!st.game_running;
   STATE = st;
   const av = document.getElementById('app-ver');
-  if (av && st.app_version) av.textContent = 'v' + st.app_version;
+  if (av && st.app_version_label) av.textContent = 'v' + st.app_version_label;
   renderHeader(st);
   renderTask(st.task);
   renderAccount(st);
@@ -701,8 +701,10 @@ function renderHeader(st) {
   }
   $('#java-chip').textContent = st.java ? st.java : T('status.javaMissing');
   $('#os-chip').textContent = ((st.app && st.app.os) || '') + ' / ' + ((st.app && st.app.arch) || '');
-  const ver = (st && (st.app_version || (st.app && st.app.version))) || '';
+  const ver = (st && (st.app_version_label || st.app_version || (st.app && st.app.version))) || '';
   $('#app-ver').textContent = ver ? 'v' + ver : '';
+  const about = document.getElementById('about-version');
+  if (about) about.textContent = ver ? 'Anvil Launcher v' + ver : 'Anvil Launcher';
 }
 
 function classifyError(raw) {
@@ -1041,6 +1043,49 @@ function bindActions() {
     await refreshState();
   });
   $('#save-settings').addEventListener('click', () => saveConfig(true));
+
+  /* ---------------- 关于与反馈 ---------------- */
+  $('#fb-issue').addEventListener('click', async () => {
+    const r = await api('/api/feedback');
+    if (!r.ok) return toast(T('fb.failed', { error: r.error || '' }), true);
+    const repo = (STATE.app && STATE.app.repo) || r.repo;
+    const body = [
+      '### ' + (T('fb.beta') === 'Beta' ? 'What happened' : '发生了什么'),
+      '',
+      '',
+      '### ' + (T('fb.beta') === 'Beta' ? 'Steps to reproduce' : '复现步骤'),
+      '1. ',
+      '',
+      '<details><summary>Diagnostics / 诊断信息</summary>',
+      '',
+      '```',
+      (r.report || '').slice(0, 5500),
+      '```',
+      '',
+      '</details>',
+    ].join('\n');
+    const url = repo + '/issues/new?title=' + encodeURIComponent(T('fb.issueTitle'))
+      + '&body=' + encodeURIComponent(body);
+    await openExternal(url);
+    toast(T('fb.copied'));
+  });
+  $('#fb-copy').addEventListener('click', async () => {
+    const r = await api('/api/feedback');
+    if (!r.ok) return toast(T('fb.failed', { error: r.error || '' }), true);
+    const ok = await copyText(r.report || '');
+    toast(ok ? T('fb.copied') : T('fb.copyFail'), !ok);
+  });
+  $('#fb-pack').addEventListener('click', async () => {
+    const r = await api('/api/feedback/pack', {});
+    if (!r.ok) return toast(T('fb.failed', { error: r.error || '' }), true);
+    toast(T('fb.packed', { path: r.path }));
+  });
+  $('#fb-repo').addEventListener('click', async () => {
+    await openExternal((STATE.app && STATE.app.repo) || 'https://github.com/y20140623/anvil-launcher');
+  });
+  $('#fb-release').addEventListener('click', async () => {
+    await openExternal(((STATE.app && STATE.app.repo) || 'https://github.com/y20140623/anvil-launcher') + '/releases');
+  });
   $('#detect-java').addEventListener('click', async () => {
     const r = await api('/api/detect_java', {});
     if (!r.ok) return toast(T('toast.detectFail'), true);

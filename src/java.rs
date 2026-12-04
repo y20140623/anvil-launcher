@@ -11,6 +11,145 @@ use crate::state::App;
 
 pub const ADOPTIUM_LATEST: &str = "https://api.adoptium.net/v3/assets/latest";
 
+/// 国内镜像：清华 TUNA 的 Adoptium 镜像（目录可直接列，zip 与官方一致）
+const TUNA_MIRROR: &str = "https://mirrors.tuna.tsinghua.edu.cn/Adoptium";
+
+fn os_dir() -> &'static str {
+    if cfg!(windows) {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "mac"
+    } else {
+        "linux"
+    }
+}
+
+/// 从文件名里取出版本数字，用于挑最新（OpenJDK21U-...-hotspot_21.0.13.1_2.zip → [21,0,13,1,2]）
+fn ver_key(name: &str) -> Vec<u64> {
+    let tail = name.split_once("hotspot_").map(|(_, t)| t).unwrap_or(name);
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for ch in tail.chars() {
+        if ch.is_ascii_digit() {
+            cur.push(ch);
+        } else if !cur.is_empty() {
+            out.push(cur.parse().unwrap_or(0));
+            cur.clear();
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur.parse().unwrap_or(0));
+    }
+    out
+}
+
+/// 从目录页 HTML 里挑出 zip 文件名
+fn names_in_dir(html: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut idx = 0usize;
+    while idx < html.len() {
+        let Some(rel) = html[idx..].find("OpenJDK") else { break };
+        let start = idx + rel;
+        let rest = &html[start..];
+        let zip_end = rest.find(".zip").map(|e| e + 4);
+        let tgz_end = rest.find(".tar.gz").map(|e| e + 7);
+        let end_rel = match (zip_end, tgz_end) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        let Some(end_rel) = end_rel else { break };
+        let end = start + end_rel;
+        let name = &html[start..end];
+        let ok = name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'));
+        if ok && !out.iter().any(|x| x == name) {
+            out.push(name.to_string());
+        }
+        idx = end;
+    }
+    out
+}
+
+/// 国内镜像里该主版本最新的 zip
+fn asset_mirror(major: u32) -> Result<(String, String, u64), String> {
+    let dir = format!("{}/{}/jdk/{}/{}/", TUNA_MIRROR, major, arch_tag(), os_dir());
+    let raw = crate::mc::fetch_text(&[dir.clone()]).map_err(|e| {
+        crate::i18n::tf(
+            format!("访问镜像目录失败: {}", e),
+            format!("Cannot reach the mirror directory: {}", e),
+        )
+    })?;
+    let html = String::from_utf8_lossy(&raw);
+    let best = names_in_dir(&html)
+        .into_iter()
+        .max_by_key(|n| ver_key(n))
+        .ok_or_else(|| {
+            crate::i18n::tf(
+                format!("镜像里没有 Java {} 的安装包", major),
+                format!("The mirror has no Java {} package", major),
+            )
+        })?;
+    let link = format!("{}{}", dir, best);
+    Ok((best, link, 0))
+}
+
+/// 把安装包下到本地，按 Content-Length 校验完整性
+fn download_pkg(app: &Arc<App>, link: &str, dest: &Path, hint: u64) -> Result<u64, String> {
+    let a = agent();
+    let resp = a.get(link).call().map_err(|e| {
+        crate::i18n::tf(
+            format!("连接下载地址失败: {}", e),
+            format!("Cannot reach the download URL: {}", e),
+        )
+    })?;
+    let total = resp
+        .header("Content-Length")
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(hint);
+    if total > 0 {
+        app.add_total((total >> 20).max(1));
+    }
+    let mut reader = resp.into_reader();
+    let mut file = File::create(dest).map_err(|e| e.to_string())?;
+    let mut buf = [0u8; 128 * 1024];
+    let mut written: u64 = 0;
+    let mut last_mb: u64 = 0;
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+                written += n as u64;
+                let cur_mb = written >> 20;
+                if cur_mb > last_mb {
+                    app.inc(cur_mb - last_mb);
+                    last_mb = cur_mb;
+                }
+            }
+            Err(e) => {
+                let _ = fs::remove_file(dest);
+                return Err(crate::i18n::tf(
+                    format!("下载中断: {}", e),
+                    format!("Download interrupted: {}", e),
+                ));
+            }
+        }
+    }
+    drop(file);
+    if total > 0 && written != total {
+        let _ = fs::remove_file(dest);
+        return Err(crate::i18n::tf(
+            format!("下载不完整（{} / {} 字节）", written, total),
+            format!("Incomplete download ({} / {} bytes)", written, total),
+        ));
+    }
+    Ok(written)
+}
+
 fn os_tag() -> &'static str {
     if cfg!(windows) {
         "windows"
@@ -184,74 +323,118 @@ fn unzip(zip_path: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 下载并安装一个 JDK，返回 java 可执行文件路径
+/// 下载并安装一个 JDK，返回 java 可执行文件路径。
+/// 两个源都会试：国内镜像（清华 TUNA）与官方 Adoptium，谁先成功用谁，
+/// 这样即使 GitHub / api.adoptium.net 被拦，也能装上 Java。
 pub fn install(app: &Arc<App>, major: u32) -> Result<String, String> {
-    app.stage_t(format!("查询 Java {} 安装包", major), format!("Looking up the Java {} package", major));
-    let (name, link, size) = asset_for(major)?;
-    app.log_t(format!("Java {} 安装包: {} ({:.1} MB)", major, name, size as f64 / 1048576.0), format!("Java {} package: {} ({:.1} MB)", major, name, size as f64 / 1048576.0));
-
+    app.stage_t(
+        format!("查询 Java {} 安装包", major),
+        format!("Looking up the Java {} package", major),
+    );
+    let mirror_first = app.config.lock().unwrap().mirror;
+    let order: [&str; 2] = if mirror_first { ["mirror", "official"] } else { ["official", "mirror"] };
     let root = runtime_dir();
-    fs::create_dir_all(&root).map_err(|e| crate::i18n::tf(format!("无法创建运行目录: {}", e), format!("Cannot create the runtime directory: {}", e)))?;
-    let ext = if name.to_lowercase().ends_with(".tar.gz") { "tar.gz" } else { "zip" };
-    let zip_path = root.join(format!("jdk{}-download.{}", major, ext));
+    fs::create_dir_all(&root).map_err(|e| {
+        crate::i18n::tf(
+            format!("无法创建运行目录: {}", e),
+            format!("Cannot create the runtime directory: {}", e),
+        )
+    })?;
 
-    app.stage_t(format!("下载 Java {}（{:.0} MB）", major, size as f64 / 1048576.0), format!("Downloading Java {} ({:.0} MB)", major, size as f64 / 1048576.0));
-    let a = agent();
-    let resp = a
-        .get(&link)
-        .call()
-        .map_err(|e| crate::i18n::tf(format!("下载 Java 安装包失败: {}", e), format!("Failed to download the Java package: {}", e)))?;
-    let total = size;
-    // 进度按 MB 计，前端直接显示 "x / y MB"
-    app.add_total((size >> 20).max(1));
-    let mut reader = resp.into_reader();
-    let mut file = File::create(&zip_path).map_err(|e| e.to_string())?;
-    let mut buf = [0u8; 128 * 1024];
-    let mut written: u64 = 0;
-    let mut last_mb: u64 = 0;
-    loop {
-        match reader.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-                written += n as u64;
-                let cur_mb = written >> 20;
-                if cur_mb > last_mb {
-                    app.inc(cur_mb - last_mb);
-                    last_mb = cur_mb;
-                }
-            }
+    let mut errors: Vec<String> = Vec::new();
+    for kind in order {
+        let is_mirror = kind == "mirror";
+        let label = if is_mirror { "国内镜像" } else { "官方源" };
+        let asset = if is_mirror { asset_mirror(major) } else { asset_for(major) };
+        let (name, link, size) = match asset {
+            Ok(v) => v,
             Err(e) => {
-                let _ = fs::remove_file(&zip_path);
-                return Err(crate::i18n::tf(format!("下载中断: {}", e), format!("Download interrupted: {}", e)));
+                errors.push(format!("{}: {}", label, e));
+                continue;
             }
+        };
+        app.log_t(
+            format!(
+                "Java {} 安装包（{}）：{}{}",
+                major,
+                label,
+                name,
+                if size > 0 {
+                    format!("（{:.1} MB）", size as f64 / 1048576.0)
+                } else {
+                    String::new()
+                }
+            ),
+            format!(
+                "Java {} package ({}): {}{}",
+                major,
+                if is_mirror { "mirror" } else { "official" },
+                name,
+                if size > 0 {
+                    format!(" ({:.1} MB)", size as f64 / 1048576.0)
+                } else {
+                    String::new()
+                }
+            ),
+        );
+        let ext = if name.to_lowercase().ends_with(".tar.gz") { "tar.gz" } else { "zip" };
+        let pkg_path = root.join(format!("jdk{}-download.{}", major, ext));
+        app.stage_t(
+            format!("从{}下载 Java {}", label, major),
+            format!("Downloading Java {} from {}", major, if is_mirror { "the mirror" } else { "the official source" }),
+        );
+        if let Err(e) = download_pkg(app, &link, &pkg_path, size) {
+            let _ = fs::remove_file(&pkg_path);
+            errors.push(format!("{}: {}", label, e));
+            continue;
         }
-    }
-    drop(file);
-    if total > 0 && written != total {
-        let _ = fs::remove_file(&zip_path);
-        return Err(crate::i18n::tf(format!("下载不完整（{} / {} 字节）", written, total), format!("Incomplete download ({} / {} bytes)", written, total)));
+
+        let dest = root.join(format!("jdk{}", major));
+        let _ = fs::remove_dir_all(&dest);
+        app.stage_t("解压 Java 运行环境", "Extracting the Java runtime");
+        if let Err(e) = extract_archive(&pkg_path, &dest) {
+            let _ = fs::remove_file(&pkg_path);
+            let _ = fs::remove_dir_all(&dest);
+            errors.push(format!("{}: {}", label, e));
+            continue;
+        }
+        let _ = fs::remove_file(&pkg_path);
+
+        let java = match find_java_in(&dest) {
+            Some(j) => j,
+            None => {
+                let _ = fs::remove_dir_all(&dest);
+                errors.push(format!(
+                    "{}: {}",
+                    label,
+                    crate::i18n::t("解压后没有找到 java 可执行文件", "java executable not found after extraction")
+                ));
+                continue;
+            }
+        };
+        {
+            let mut cfg = app.config.lock().unwrap();
+            cfg.java_path = java.to_string_lossy().to_string();
+            crate::config::save(&cfg);
+        }
+        let ver = crate::config::java_version(&java.to_string_lossy());
+        if let Some(v) = &ver {
+            *app.java_ver.lock().unwrap() = Some(v.clone());
+            app.log_t(
+                format!("Java {} 已就绪（{}）：{}", major, label, v),
+                format!("Java {} is ready ({}): {}", major, if is_mirror { "mirror" } else { "official" }, v),
+            );
+        } else {
+            app.log_t(
+                format!("Java {} 已解压到 {}（{}）", major, java.display(), label),
+                format!("Java {} extracted to {} ({})", major, java.display(), if is_mirror { "mirror" } else { "official" }),
+            );
+        }
+        return Ok(java.to_string_lossy().to_string());
     }
 
-    let dest = root.join(format!("jdk{}", major));
-    let _ = fs::remove_dir_all(&dest);
-    app.stage_t("解压 Java 运行环境", "Extracting the Java runtime");
-    extract_archive(&zip_path, &dest)?;
-    let _ = fs::remove_file(&zip_path);
-
-    let java = find_java_in(&dest).ok_or_else(|| crate::i18n::t("解压后没有找到 java 可执行文件", "java executable not found after extraction"))?;
-    // 顺手把配置指向它，用户不用再手动填
-    {
-        let mut cfg = app.config.lock().unwrap();
-        cfg.java_path = java.to_string_lossy().to_string();
-        crate::config::save(&cfg);
-    }
-    let ver = crate::config::java_version(&java.to_string_lossy());
-    if let Some(v) = &ver {
-        *app.java_ver.lock().unwrap() = Some(v.clone());
-        app.log_t(format!("Java {} 已就绪：{}", major, v), format!("Java {} is ready: {}", major, v));
-    } else {
-        app.log_t(format!("Java {} 已解压到 {}", major, java.display()), format!("Java {} extracted to {}", major, java.display()));
-    }
-    Ok(java.to_string_lossy().to_string())
+    Err(crate::i18n::tf(
+        format!("下载 Java {} 失败，国内镜像和官方源都不可用：{}", major, errors.join("；")),
+        format!("Failed to install Java {}; both the mirror and the official source failed: {}", major, errors.join("; ")),
+    ))
 }

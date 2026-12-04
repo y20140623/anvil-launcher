@@ -4,6 +4,7 @@
 mod api;
 mod config;
 mod crash;
+mod diag;
 mod http;
 mod i18n;
 mod ime;
@@ -133,6 +134,9 @@ fn main() {
             }
         }
 
+        // 上次没正常退出两次以上：界面缓存可能已损坏，自动重建（修「双击没反应」）
+        crate::diag::boot_guard();
+
         // WebView2 的缓存/配置收进一个固定子目录，别在 exe 旁边堆一堆文件
         let data_dir = config::exe_dir().join("webview-data");
         let _ = std::fs::create_dir_all(&data_dir);
@@ -189,6 +193,7 @@ fn main() {
                 {
                     return;
                 }
+                crate::diag::clean_exit();
                 *control_flow = ControlFlow::Exit;
             }
         });
