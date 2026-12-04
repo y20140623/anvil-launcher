@@ -1,6 +1,6 @@
 {
-  "version": "0.4.5-beta",
-  "url": "https://github.com/y20140623/anvil-launcher/releases/download/v0.4.5-beta/AnvilLauncher-Single.exe",
-  "sha256": "98a210886c7cc9af1753bcfc1d97f7680d4cf5f2097dc6e6aaef742d481a5c8e",
-  "notes": "修一键更新下载不动：改用系统 curl 通道，GitHub 直连不稳也能下；提示条只在真有新版本时出现"
+  "version": "0.4.6-beta",
+  "url": "https://github.com/y20140623/anvil-launcher/releases/download/v0.4.6-beta/AnvilLauncher-Single.exe",
+  "sha256": "6b3c465c8dc7f72555c5225992cc5f14b61af85a429ee887399bf40e3810e4f1",
+  "notes": "一键更新改成多源断点续传（直连→镜像轮换 + sha256 校验），直连被掐断也能下完"
 }

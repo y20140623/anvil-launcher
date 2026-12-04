@@ -1211,7 +1211,7 @@ fn route(app: &Arc<App>, req: &Request) -> Reply {
             let _ = std::fs::remove_file(&tmp);
             // 先用系统 curl.exe（走系统 TLS/代理栈，GitHub 直连不稳时也能下），
             // 失败再退回内置 ureq。之前只有 ureq，遇到握手被拦就卡到超时。
-            let (got, sha) = match curl_download(&dl, &tmp) {
+            let (got, sha) = match curl_download(&dl, &tmp, &want_sha) {
                 Ok(v) => v,
                 Err(e1) => match ureq_download(&dl, &tmp) {
                     Ok(v) => v,
@@ -1684,34 +1684,92 @@ pub fn apply_pending_update() -> Option<String> {
 }
 
 /// 用系统自带的 curl.exe 下载（Windows 10 1803+ 内置）。
-/// 它走系统的 TLS/代理实现，比内置 ureq 更能适应被中间人拦截的网络。
-fn curl_download(url: &str, out: &std::path::Path) -> Result<(u64, String), String> {
-    use sha2::Digest;
+/// 直连 github.com 在很多网络下是「TLS 通、数据不来」，所以按顺序换源并支持断点续传：
+/// 直连 → gh-proxy.com → ghproxy.net。每轮限时，没进展就换下一个。
+/// 是否可信不靠源，最后统一用清单里的 sha256 兜底校验。
+fn curl_download(
+    url: &str,
+    out: &std::path::Path,
+    want_sha: &str,
+) -> Result<(u64, String), String> {
+    let mirrors = [
+        String::new(),
+        "https://gh-proxy.com/".to_string(),
+        "https://ghproxy.net/".to_string(),
+    ];
+    let mut last_err = String::from("没有可用下载源");
+    for prefix in mirrors.iter() {
+        let target = format!("{}{}", prefix, url);
+        let label = if prefix.is_empty() { "直连".to_string() } else { prefix.clone() };
+        let mut prev: u64 = 0;
+        for attempt in 0..3 {
+            let _ = std::fs::create_dir_all(out.parent().unwrap_or(out));
+            let mut cmd = std::process::Command::new("curl.exe");
+            cmd.args([
+                "-L",
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--ssl-no-revoke", // 本机常因吊销列表拉不到而直接失败（curl 35）
+                "--connect-timeout",
+                "10",
+                "--max-time",
+                "150",
+                "-A",
+                "AnvilLauncher",
+                "-C",
+                "-",
+                "-o",
+            ])
+            .arg(out)
+            .arg(&target);
+            crate::win::hide_window(&mut cmd);
+            let st = cmd.status().map_err(|e| format!("curl 不可用: {}", e))?;
+            let size = std::fs::metadata(out).map(|m| m.len()).unwrap_or(0);
+            if let Ok((n, sha)) = hash_file(out) {
+                if !want_sha.is_empty() && sha == want_sha {
+                    return Ok((n, sha));
+                }
+                if want_sha.is_empty() && n > 0 && st.success() {
+                    return Ok((n, sha));
+                }
+            }
+            if size == prev {
+                // 这一轮没长一点，说明这个源也不行
+                last_err = format!("{} 第{}轮无进展（{} 字节，退出码 {:?}）", label, attempt + 1, size, st.code());
+                break;
+            }
+            prev = size;
+        }
+    }
+    // 直连再兜一次（不带续传），给能连通但中途断的情况
     let mut cmd = std::process::Command::new("curl.exe");
     cmd.args([
-        "-L",
-        "--fail",
-        "--silent",
-        "--show-error",
-        "--connect-timeout",
-        "15",
-        "--max-time",
-        "600",
-        "-A",
-        "AnvilLauncher",
-        "-o",
+        "-L", "--fail", "--silent", "--show-error", "--ssl-no-revoke",
+        "--connect-timeout", "10", "--max-time", "150", "-A", "AnvilLauncher", "-o",
     ])
     .arg(out)
     .arg(url);
     crate::win::hide_window(&mut cmd);
-    let st = cmd.status().map_err(|e| format!("curl 不可用: {}", e))?;
-    if !st.success() {
-        return Err(format!("curl 退出码 {:?}", st.code()));
+    if let Ok(st) = cmd.status() {
+        if st.success() {
+            if let Ok((n, sha)) = hash_file(out) {
+                if !want_sha.is_empty() && sha == want_sha {
+                    return Ok((n, sha));
+                }
+                if want_sha.is_empty() && n > 0 {
+                    return Ok((n, sha));
+                }
+            }
+        }
     }
-    let bytes = std::fs::read(out).map_err(|e| format!("读文件失败: {}", e))?;
-    if bytes.is_empty() {
-        return Err("curl 下到 0 字节".to_string());
-    }
+    Err(last_err)
+}
+
+/// 读文件算 sha256，顺便返回字节数
+fn hash_file(p: &std::path::Path) -> Result<(u64, String), String> {
+    use sha2::Digest;
+    let bytes = std::fs::read(p).map_err(|e| format!("读文件失败: {}", e))?;
     let mut h = sha2::Sha256::new();
     h.update(&bytes);
     Ok((bytes.len() as u64, format!("{:x}", h.finalize())))
