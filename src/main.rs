@@ -16,6 +16,7 @@ mod modpack;
 mod msauth;
 mod saves;
 mod state;
+mod update;
 mod win;
 
 use std::sync::Arc;
@@ -105,6 +106,15 @@ fn main() {
     println!("界面地址：{}", url);
     println!("（关闭本窗口即退出启动器；游戏不会随之关闭）");
     println!();
+
+    // 新手不会自己点「检查更新」：启动 12 秒后自动查一次，有新版就在界面挂提示条
+    {
+        let app2 = app.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_secs(12));
+            update::auto_check(&app2);
+        });
+    }
 
     // HTTP 服务放到后台线程
     let app2 = app.clone();

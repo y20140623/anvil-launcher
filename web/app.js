@@ -18,6 +18,7 @@ async function init() {
   bindManage();
   bindJava();
   bindMirror();
+  bindUpdateBanner();
   bindLoader();
   bindCrash();
   bindUpdate();
@@ -589,6 +590,7 @@ async function refreshState(light) {
   }
   LAST_RUNNING = !!st.game_running;
   STATE = st;
+  renderUpdateBanner(st);
   const av = document.getElementById('app-ver');
   if (av && st.app_version_label) av.textContent = 'v' + st.app_version_label;
   renderHeader(st);
@@ -837,6 +839,8 @@ function renderConfig(st) {
   $('#jvm-input').value = c.jvm_args;
   $('#ms-clientid-input').value = c.ms_client_id || '';
   if ($('#update-repo-input')) $('#update-repo-input').value = c.update_repo || '';
+  if ($('#mirror-mode')) $('#mirror-mode').value = c.mirror_mode || 'auto';
+  if ($('#update-auto')) $('#update-auto').checked = c.update_auto !== false;
   $('#width-input').value = c.width;
   $('#height-input').value = c.height;
   $('#fullscreen-input').checked = c.fullscreen;
@@ -887,6 +891,8 @@ function collectConfig() {
     jvm_args: $('#jvm-input').value,
     ms_client_id: $('#ms-clientid-input').value.trim(),
     update_repo: (($('#update-repo-input') || {}).value || '').trim(),
+    mirror_mode: (($('#mirror-mode') || {}).value) || base.mirror_mode || 'auto',
+    update_auto: $('#update-auto') ? $('#update-auto').checked : (base.update_auto !== false),
     width: parseInt($('#width-input').value, 10) || 854,
     height: parseInt($('#height-input').value, 10) || 480,
     fullscreen: $('#fullscreen-input').checked,
@@ -967,6 +973,44 @@ function bindControls() {
     $(s).addEventListener('change', () => saveConfigSoon());
   });
   $('#version-select').addEventListener('change', () => saveConfigSoon());
+  const mm = $('#mirror-mode');
+  if (mm) mm.addEventListener('change', () => { saveConfigSoon(); loadMirrorHint(); });
+  const ua = $('#update-auto');
+  if (ua) ua.addEventListener('change', () => saveConfigSoon());
+}
+
+/* ---------------- 自动更新提示条 ---------------- */
+let ubDismissed = '';
+function renderUpdateBanner(st) {
+  const bar = $('#update-banner');
+  if (!bar) return;
+  const u = st.update;
+  if (!u || !u.has_update || !u.latest) { bar.classList.add('hidden'); return; }
+  if (ubDismissed === u.latest) { bar.classList.add('hidden'); return; }
+  $('#ub-title').textContent = T('ub.newVer', { ver: u.latest });
+  const notes = (u.notes || '').split('\n')[0].trim();
+  $('#ub-notes').textContent = notes ? '· ' + notes.slice(0, 80) : '';
+  bar.classList.remove('hidden');
+}
+function bindUpdateBanner() {
+  const upd = $('#ub-update');
+  if (!upd) return;
+  upd.addEventListener('click', async () => {
+    upd.disabled = true;
+    toast(T('ub.updating'));
+    const r = await api('/api/update/download', {});
+    if (r && r.ok) { toast(T('ub.updated')); $('#update-banner').classList.add('hidden'); }
+    else { toast(T('ub.failed', { error: (r && r.error) || '' }), true); upd.disabled = false; }
+  });
+  $('#ub-notes-btn').addEventListener('click', async () => {
+    const u = (STATE && STATE.update) || {};
+    await openExternal(u.url || ((STATE.app && STATE.app.repo) || '') + '/releases');
+  });
+  $('#ub-dismiss').addEventListener('click', () => {
+    const u = (STATE && STATE.update) || {};
+    ubDismissed = u.latest || '';
+    $('#update-banner').classList.add('hidden');
+  });
 }
 
 async function activateTab(tab) {

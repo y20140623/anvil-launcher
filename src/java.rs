@@ -184,7 +184,7 @@ pub fn runtime_dir() -> PathBuf {
 fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(15))
-        .timeout_read(Duration::from_secs(120))
+        .timeout_read(Duration::from_secs(45))
         .user_agent("AnvilLauncher/0.1")
         .build()
 }
@@ -331,8 +331,10 @@ pub fn install(app: &Arc<App>, major: u32) -> Result<String, String> {
         format!("查询 Java {} 安装包", major),
         format!("Looking up the Java {} package", major),
     );
-    let mirror_first = app.config.lock().unwrap().mirror;
-    let order: [&str; 2] = if mirror_first { ["mirror", "official"] } else { ["official", "mirror"] };
+    let order: [&str; 2] = match app.config.lock().unwrap().mirror_mode() {
+        "mirror" => ["mirror", "official"],
+        _ => ["official", "mirror"],
+    };
     let root = runtime_dir();
     fs::create_dir_all(&root).map_err(|e| {
         crate::i18n::tf(
@@ -385,6 +387,10 @@ pub fn install(app: &Arc<App>, major: u32) -> Result<String, String> {
         );
         if let Err(e) = download_pkg(app, &link, &pkg_path, size) {
             let _ = fs::remove_file(&pkg_path);
+            app.log_t(
+                format!("{}下载失败，换另一个源重试：{}", label, e),
+                format!("{} failed, trying the other source: {}", label, e),
+            );
             errors.push(format!("{}: {}", label, e));
             continue;
         }

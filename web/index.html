@@ -80,6 +80,17 @@
     <!-- 启动页（HMCL 风格：背景大图 + 左下配置卡 + 右下启动坞） -->
     <section class="tab-page" id="page-home">
       <div class="home-stage">
+        <div class="update-banner hidden" id="update-banner">
+          <div class="ub-text">
+            <span class="ub-title" id="ub-title">发现新版本</span>
+            <span class="ub-notes" id="ub-notes"></span>
+          </div>
+          <div class="ub-actions">
+            <button class="pcl-btn" id="ub-update" type="button" data-i18n="ub.update">一键更新</button>
+            <button class="ghost-btn sm" id="ub-notes-btn" type="button" data-i18n="ub.notes">更新内容</button>
+            <button class="ghost-btn sm" id="ub-dismiss" type="button" data-i18n="ub.dismiss">忽略</button>
+          </div>
+        </div>
 
         <!-- 左侧配置玻璃卡 -->
         <div class="home-panel">
@@ -373,12 +384,22 @@
               <span class="hint" id="update-hint"></span>
             </div>
           </label>
+          <label class="check"><input type="checkbox" id="update-auto" checked><span data-i18n="set.updateAuto">启动时自动检查更新（有新版会在首页提示）</span></label>
           <label class="field">
             <span data-i18n="set.jvm">JVM 参数（空格分隔）</span>
             <textarea id="jvm-input" rows="3" spellcheck="false" wrap="off" class="jvm-box"></textarea>
           </label>
+          <label class="field">
+            <span data-i18n="set.mirrorMode">下载源</span>
+            <select id="mirror-mode">
+              <option value="auto" data-i18n="set.mm.auto">自动测速（推荐）</option>
+              <option value="official" data-i18n="set.mm.official">只用官方源</option>
+              <option value="mirror" data-i18n="set.mm.mirror">只用国内镜像（连不上官方源时选这个）</option>
+            </select>
+            <span class="field-hint" data-i18n="set.mm.hint">手动选「国内镜像」后游戏和 Java 都直接走镜像，不会先等官方源超时</span>
+          </label>
           <div class="mirror-line">
-            <span class="mirror-label" data-i18n="set.mirrorAuto">下载源：启动时自动测速，选最快节点</span>
+            <span class="mirror-label" data-i18n="set.mirrorAuto">当前测速结果</span>
             <button class="ghost-btn sm" id="mirror-probe" type="button" data-i18n="set.mirrorProbe">重新测速</button>
           </div>
           <div class="hint" id="mirror-hint">—</div>

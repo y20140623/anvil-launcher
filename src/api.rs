@@ -73,9 +73,30 @@ fn saves_cfg(cfg: &Config) -> Config {
     c
 }
 
-pub fn handle(app: &Arc<App>, req: &Request) -> Reply {    let path = req.path.as_str();
+pub fn handle(app: &Arc<App>, req: &Request) -> Reply {
+    let path = req.path.as_str();
     let method = req.method.as_str();
 
+    // 更新检查结果同步进 state.update：手动点「检查更新」和启动后的自动检查，
+    // 首页提示条才能都读到同一份结果。
+    if method == "GET" && path == "/api/update/check" {
+        let reply = route(app, req);
+        if let Reply::Full(r) = &reply {
+            if let Ok(v) = serde_json::from_slice::<Value>(&r.body) {
+                if v.get("skipped").and_then(|x| x.as_bool()) != Some(true) {
+                    *app.update.lock().unwrap() = Some(v);
+                }
+            }
+        }
+        return reply;
+    }
+
+    route(app, req)
+}
+
+fn route(app: &Arc<App>, req: &Request) -> Reply {
+    let path = req.path.as_str();
+    let method = req.method.as_str();
     match (method, path) {
         ("GET", "/") | ("GET", "/index.html") => {
             Reply::Full(Response::html(include_str!("../web/index.html")))
@@ -224,6 +245,7 @@ pub fn handle(app: &Arc<App>, req: &Request) -> Reply {    let path = req.path.a
                 "account": app.active_account(),
                 "accounts": app.accounts.lock().unwrap().clone(),
                 "ms": app.ms.lock().unwrap().clone(),
+                "update": app.update.lock().unwrap().clone(),
             })))
         }
         ("POST", "/api/config") => {
@@ -255,6 +277,9 @@ pub fn handle(app: &Arc<App>, req: &Request) -> Reply {    let path = req.path.a
                 .contains(&cfg.process_priority.as_str())
             {
                 cfg.process_priority = "normal".to_string();
+            }
+            if !["auto", "official", "mirror"].contains(&cfg.mirror_mode.as_str()) {
+                cfg.mirror_mode = "auto".to_string();
             }
             if cfg.width < 320 || cfg.width > 7680 {
                 cfg.width = 854;

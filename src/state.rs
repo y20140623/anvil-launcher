@@ -50,6 +50,8 @@ pub struct App {
     pub ms: Mutex<MsFlow>,
     /// 上一次游戏进程的退出码（崩溃归类要用）
     pub last_exit: Mutex<Option<i64>>,
+    /// 最近一次更新检查的结果（启动后自动检查也会写这里）
+    pub update: Mutex<Option<Value>>,
 }
 
 impl App {
@@ -69,6 +71,7 @@ impl App {
             active: Mutex::new(initial_active),
             ms: Mutex::new(MsFlow::default()),
             last_exit: Mutex::new(None),
+            update: Mutex::new(None),
         }
     }
 

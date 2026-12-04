@@ -63,6 +63,20 @@ pub struct Config {
     /// 上次检查更新的时间（UNIX 秒）
     #[serde(default)]
     pub update_check_at: u64,
+    /// 下载源选择：auto 自动测速 / official 只用官方源 / mirror 只用国内镜像
+    #[serde(default = "default_mirror_mode")]
+    pub mirror_mode: String,
+    /// 启动后自动检查更新（默认开，新手不用自己找按钮）
+    #[serde(default = "default_update_auto")]
+    pub update_auto: bool,
+}
+
+fn default_mirror_mode() -> String {
+    "auto".to_string()
+}
+
+fn default_update_auto() -> bool {
+    true
 }
 
 fn default_wall() -> String {
@@ -115,6 +129,21 @@ impl Default for Config {
             mirror_probe_at: 0,
             update_repo: String::new(),
             update_check_at: 0,
+            mirror_mode: default_mirror_mode(),
+            update_auto: default_update_auto(),
+        }
+    }
+}
+
+impl Config {
+    /// 下载源：mirror 只用镜像 / official 只用官方 / 其余按 mirror 布尔（auto 的测速结果）
+    pub fn mirror_mode(&self) -> &str {
+        match self.mirror_mode.as_str() {
+            "mirror" => "mirror",
+            "official" => "official",
+            _ => {
+                if self.mirror { "mirror" } else { "official" }
+            }
         }
     }
 }
