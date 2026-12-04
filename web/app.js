@@ -1003,6 +1003,49 @@ function renderUpdateBanner(st) {
   bar.classList.remove('hidden');
   syncBannerLayout();
 }
+/* --------- 一键更新：后台下载 + 进度轮询 ---------
+   服务器端把下载放到后台线程了，这里只要轮询 /api/update/progress。
+   之前是同步等一个几分钟的请求，fetch 先超时，用户看到的就是「报错/卡住」。 */
+function updMb(n) {
+  return ((n || 0) / 1048576).toFixed(1);
+}
+function updProgressText(p) {
+  if (!p) return T('ub.updating');
+  if (p.stage === 'verify') return T('upd.verifying');
+  if (p.total > 0) {
+    const pct = Math.max(0, Math.min(100, Math.floor((p.done || 0) * 100 / p.total)));
+    return T('upd.progressPct', { pct: pct, done: updMb(p.done), total: updMb(p.total) });
+  }
+  return T('upd.progressBytes', { done: updMb(p.done) });
+}
+function waitUpdateDone(onTick) {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const timer = setInterval(async () => {
+      if (Date.now() - t0 > 15 * 60 * 1000) {
+        clearInterval(timer);
+        resolve({ ok: false, error: T('upd.timeout') });
+        return;
+      }
+      let p = null;
+      try { p = await api('/api/update/progress'); } catch (e) { return; }
+      if (!p) return;
+      if (p.stage === 'done' || p.stage === 'fail' || p.stage === 'idle') {
+        clearInterval(timer);
+        resolve(p);
+        return;
+      }
+      if (onTick) onTick(p);
+    }, 1000);
+  });
+}
+function startUpdate() {
+  return api('/api/update/download', {}).then((r) => {
+    if (!r || r.ok === false) return Promise.resolve({ ok: false, error: (r && r.error) || '' });
+    return waitUpdateDone((p) => toast(updProgressText(p)));
+  });
+}
+
 function bindUpdateBanner() {
   const upd = $('#ub-update');
   if (!upd) return;
@@ -1010,7 +1053,7 @@ function bindUpdateBanner() {
   upd.addEventListener('click', async () => {
     upd.disabled = true;
     toast(T('ub.updating'));
-    const r = await api('/api/update/download', {});
+    const r = await startUpdate();
     if (r && r.ok) { toast(T('ub.updated')); $('#update-banner').classList.add('hidden'); syncBannerLayout(); }
     else { toast(T('ub.failed', { error: (r && r.error) || '' }), true); upd.disabled = false; }
   });
@@ -1640,7 +1683,8 @@ async function downloadUpdate(pageUrl) {
   if (hint) hint.textContent = T('upd.downloading');
   let r;
   try {
-    r = await api('/api/update/download', {});
+    r = await startUpdate();
+    if (hint && r && r.stage) hint.textContent = T('upd.replaced', { v: r.version || '' });
   } catch (e) {
     r = { ok: false, error: String(e) };
   }

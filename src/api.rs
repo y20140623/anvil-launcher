@@ -1084,6 +1084,25 @@ fn route(app: &Arc<App>, req: &Request) -> Reply {
             let (rx, snap) = app.subscribe();
             Reply::EventStream(rx, snap)
         }
+        ("GET", "/api/update/progress") => {
+            let p = upd_prog_get();
+            let v = match p {
+                Some(p) => json!({
+                    "ok": true,
+                    "running": p.running,
+                    "stage": p.stage,
+                    "done": p.done,
+                    "total": p.total,
+                    "bytes": p.bytes,
+                    "sha256": p.sha,
+                    "version": p.version,
+                    "verified": p.verified,
+                    "error": p.err,
+                }),
+                None => json!({ "ok": true, "running": false, "stage": "idle", "done": 0, "total": 0 }),
+            };
+            Reply::Full(Response::json(v))
+        }
         ("GET", "/api/update/check") => {
             // 统一交给 update::check：清单 → GitHub Releases（含预发布）→ 兜底，
             // 避免这里和历史逻辑各判一套、结果对不上。
@@ -1102,6 +1121,7 @@ fn route(app: &Arc<App>, req: &Request) -> Reply {
             let mut dl = String::new();
             let mut want_sha = String::new();
             let mut want_ver = String::new();
+            let mut want_bytes: u64 = 0;
             if src.starts_with("http://") || src.starts_with("https://") {
                 let r = ureq::get(&src)
                     .set("User-Agent", "AnvilLauncher")
@@ -1117,6 +1137,7 @@ fn route(app: &Arc<App>, req: &Request) -> Reply {
                             .unwrap_or("")
                             .trim()
                             .to_ascii_lowercase();
+                        want_bytes = v.get("size").and_then(|x| x.as_u64()).unwrap_or(0);
                         want_ver = v
                             .get("version")
                             .and_then(|x| x.as_str())
@@ -1180,6 +1201,7 @@ fn route(app: &Arc<App>, req: &Request) -> Reply {
                                     .unwrap_or("")
                                     .to_string();
                                 // 新版 GitHub API 会带 digest，形如 sha256:xxxx
+                                want_bytes = a.get("size").and_then(|x| x.as_u64()).unwrap_or(0);
                                 want_sha = a
                                     .get("digest")
                                     .and_then(|x| x.as_str())
@@ -1204,63 +1226,82 @@ fn route(app: &Arc<App>, req: &Request) -> Reply {
                 )));
             }
 
-            // 2) 下载到 <exe 目录>/update/ 下
-            let dir = crate::config::exe_dir().join("update");
-            let _ = std::fs::create_dir_all(&dir);
-            let tmp = dir.join("AnvilLauncher-new.exe");
-            let _ = std::fs::remove_file(&tmp);
-            // 先用系统 curl.exe（走系统 TLS/代理栈，GitHub 直连不稳时也能下），
-            // 失败再退回内置 ureq。之前只有 ureq，遇到握手被拦就卡到超时。
-            let (got, sha) = match curl_download(&dl, &tmp, &want_sha) {
-                Ok(v) => v,
-                Err(e1) => match ureq_download(&dl, &tmp) {
-                    Ok(v) => v,
-                    Err(e2) => {
-                        let _ = std::fs::remove_file(&tmp);
-                        return Reply::Full(Response::err(&crate::i18n::tf(
-                            format!("下载失败：{}；内置下载也失败：{}", e1, e2),
-                            format!("Download failed: {}; builtin download also failed: {}", e1, e2),
-                        )));
+            // 2) 后台线程下载，接口立刻返回。
+            //    整个下载在这台机器上可能要几分钟（GitHub 镜像只有十几 KB/s），
+            //    同步接口会让前端 fetch 先超时，用户看到的就是「点了一键更新就报错/卡住」。
+            {
+                let mut g = UPDATE_PROG.lock().unwrap();
+                if g.as_ref().map(|p| p.running).unwrap_or(false) {
+                    return Reply::Full(Response::err(&crate::i18n::t(
+                        "已经在下载了，请稍候",
+                        "A download is already running, please wait",
+                    )));
+                }
+                *g = Some(UpdProg {
+                    running: true,
+                    done: file_len(crate::config::exe_dir().join("update").join("AnvilLauncher-new.exe").as_path()),
+                    total: want_bytes,
+                    stage: "download".to_string(),
+                    ok: false,
+                    err: String::new(),
+                    version: want_ver.clone(),
+                    bytes: 0,
+                    sha: String::new(),
+                    verified: false,
+                });
+            }
+            let dl2 = dl.clone();
+            let sha2 = want_sha.clone();
+            let ver2 = want_ver.clone();
+            std::thread::spawn(move || {
+                let dir = crate::config::exe_dir().join("update");
+                let _ = std::fs::create_dir_all(&dir);
+                let tmp = dir.join("AnvilLauncher-new.exe");
+                // 注意：这里绝不删除半截文件，断点续传全靠它
+                // （之前每点一次都 remove_file，等于每次从 0 开始，慢到像卡死）
+                let got = curl_download_prog(&dl2, &tmp, &sha2, want_bytes)
+                    .or_else(|e1| {
+                        ureq_download(&dl2, &tmp).map_err(|e2| format!("{}；内置下载也失败：{}", e1, e2))
+                    });
+                match got {
+                    Ok((n, sha)) => {
+                        if !sha2.is_empty() && sha2 != sha {
+                            let _ = std::fs::remove_file(&tmp);
+                            upd_prog_finish(
+                                false,
+                                crate::i18n::t(
+                                    "校验不通过：下载的文件不完整或被改动过，已删除，请重试",
+                                    "Checksum mismatch: the file was altered or truncated; deleted, please retry",
+                                )
+                                .to_string(),
+                                n,
+                                sha,
+                                true,
+                            );
+                        } else if n == 0 {
+                            let _ = std::fs::remove_file(&tmp);
+                            upd_prog_finish(
+                                false,
+                                crate::i18n::t("下载到的文件是空的，请重试", "Downloaded file is empty, please retry")
+                                    .to_string(),
+                                0,
+                                sha,
+                                false,
+                            );
+                        } else {
+                            // 版本号写成标记文件，下次启动时由程序自己替换
+                            let _ = std::fs::write(dir.join("version.txt"), &ver2);
+                            upd_prog_finish(true, String::new(), n, sha, !sha2.is_empty());
+                        }
                     }
-                },
-            };
-
-            // 3) 校验：清单/Release 给了 sha256 就必须一致；没给就只报算出来的值
-            if !want_sha.is_empty() && want_sha != sha {
-                let _ = std::fs::remove_file(&tmp);
-                return Reply::Full(Response::json(json!({
-                    "ok": false,
-                    "reason": "sha256_mismatch",
-                    "expected": want_sha,
-                    "got": sha,
-                    "error": crate::i18n::t(
-                        "校验不通过：下载的文件不完整或被改动过，已删除，请重试",
-                        "Checksum mismatch: the file was altered or truncated; deleted, please retry",
-                    ),
-                })));
-            }
-            if got == 0 {
-                let _ = std::fs::remove_file(&tmp);
-                return Reply::Full(Response::json(json!({
-                    "ok": false,
-                    "reason": "empty_download",
-                    "got": got,
-                    "error": crate::i18n::t("下载到的文件是空的，请重试", "Downloaded file is empty, please retry"),
-                })));
-            }
-
-            // 4) 不再生成 bat：把版本号写成标记文件，下次启动时由程序自己替换
-            let _ = std::fs::write(dir.join("version.txt"), &want_ver);
-
+                    Err(e) => upd_prog_finish(false, e, file_len(&tmp), String::new(), false),
+                }
+            });
             Reply::Full(Response::json(json!({
                 "ok": true,
+                "started": true,
                 "version": want_ver,
-                "saved": tmp.to_string_lossy(),
-                "dir": dir.to_string_lossy(),
-                "bytes": got,
-                "sha256": sha,
-                "verified": !want_sha.is_empty(),
-                "applied": false,
+                "total": want_bytes,
             })))
         }
         ("GET", "/api/feedback") => {
@@ -1621,6 +1662,63 @@ fn latest_tag_by_redirect(repo: &str) -> Option<String> {
 /// 启动时替换好的版本号（给 /api/state 用）
 static UPDATE_APPLIED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
+/// 一键更新的下载进度：前端不再死等一个几分钟才返回的请求，
+/// 而是先让 /api/update/download 立刻回 started，再轮询这里。
+#[derive(Clone, Default)]
+struct UpdProg {
+    running: bool,
+    done: u64,
+    total: u64,
+    stage: String, // download / verify / done / fail
+    ok: bool,
+    err: String,
+    version: String,
+    bytes: u64,
+    sha: String,
+    verified: bool,
+}
+
+static UPDATE_PROG: std::sync::Mutex<Option<UpdProg>> = std::sync::Mutex::new(None);
+
+fn upd_prog_get() -> Option<UpdProg> {
+    UPDATE_PROG.lock().ok().and_then(|g| g.clone())
+}
+
+/// 只推进「已下载字节」，别把其它字段冲掉
+fn upd_prog_bytes(done: u64, total: u64) {
+    if let Ok(mut g) = UPDATE_PROG.lock() {
+        if let Some(p) = g.as_mut() {
+            p.done = done;
+            if total > 0 {
+                p.total = total;
+            }
+            p.stage = "download".to_string();
+        }
+    }
+}
+
+fn upd_prog_finish(ok: bool, err: String, bytes: u64, sha: String, verified: bool) {
+    if let Ok(mut g) = UPDATE_PROG.lock() {
+        let ver = g.as_ref().map(|p| p.version.clone()).unwrap_or_default();
+        *g = Some(UpdProg {
+            running: false,
+            done: bytes,
+            total: bytes,
+            stage: if ok { "done".to_string() } else { "fail".to_string() },
+            ok,
+            err,
+            version: ver,
+            bytes,
+            sha,
+            verified,
+        });
+    }
+}
+
+fn file_len(p: &std::path::Path) -> u64 {
+    std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
+}
+
 pub fn set_update_applied(v: Option<String>) {
     *UPDATE_APPLIED.lock().unwrap() = v;
 }
@@ -1683,29 +1781,35 @@ pub fn apply_pending_update() -> Option<String> {
     None
 }
 
-/// 用系统自带的 curl.exe 下载（Windows 10 1803+ 内置）。
-/// 直连 github.com 在很多网络下是「TLS 通、数据不来」，所以按顺序换源并支持断点续传：
-/// 直连 → gh-proxy.com → ghproxy.net。每轮限时，没进展就换下一个。
-/// 是否可信不靠源，最后统一用清单里的 sha256 兜底校验。
-fn curl_download(
+/// 用系统自带的 curl.exe 下载（Windows 10 1803+ 内置），带实时进度。
+/// 实测这台机器：直连 github.com「TLS 通、数据 0 字节」；
+/// 9 个常见 GitHub 镜像里只有 gh-proxy.com 真能出数据（约 8~20 KB/s），
+/// 所以策略是「镜像优先 + 多轮断点续传」：单轮限时 120 秒，只要还在长就继续续，
+/// 一整轮都不长才判定全挂。是否可信最后统一用清单里的 sha256 兜底校验。
+fn curl_download_prog(
     url: &str,
     out: &std::path::Path,
     want_sha: &str,
+    total: u64,
 ) -> Result<(u64, String), String> {
-    // 顺序有讲究：实测本机直连 github.com 是「握手通、数据 0 字节」，
-    // 排在前面只会白等 max-time，所以镜像优先，直连放第二个兜底。
-    let mirrors = [
+    let sources = [
         "https://gh-proxy.com/".to_string(),
         String::new(),
         "https://ghproxy.net/".to_string(),
     ];
+    let start = std::time::Instant::now();
+    let budget = std::time::Duration::from_secs(600);
     let mut last_err = String::from("没有可用下载源");
-    for prefix in mirrors.iter() {
-        let target = format!("{}{}", prefix, url);
-        let label = if prefix.is_empty() { "直连".to_string() } else { prefix.clone() };
-        let mut prev: u64 = 0;
-        for attempt in 0..3 {
-            let _ = std::fs::create_dir_all(out.parent().unwrap_or(out));
+    let mut prev_round = 0u64;
+    for pass in 0..4 {
+        for pref in sources.iter() {
+            if start.elapsed() > budget {
+                last_err = format!("下载超时（已传 {} 字节）", file_len(out));
+                break;
+            }
+            let target = format!("{}{}", pref, url);
+            let label = if pref.is_empty() { "直连".to_string() } else { pref.replace("https://", "") };
+            let before = file_len(out);
             let mut cmd = std::process::Command::new("curl.exe");
             cmd.args([
                 "-L",
@@ -1714,9 +1818,9 @@ fn curl_download(
                 "--show-error",
                 "--ssl-no-revoke", // 本机常因吊销列表拉不到而直接失败（curl 35）
                 "--connect-timeout",
-                "10",
+                "8",
                 "--max-time",
-                "70",
+                "120",
                 "-A",
                 "AnvilLauncher",
                 "-C",
@@ -1726,42 +1830,53 @@ fn curl_download(
             .arg(out)
             .arg(&target);
             crate::win::hide_window(&mut cmd);
-            let st = cmd.status().map_err(|e| format!("curl 不可用: {}", e))?;
-            let size = std::fs::metadata(out).map(|m| m.len()).unwrap_or(0);
+            let mut child = match cmd.spawn() {
+                Ok(c) => c,
+                Err(e) => {
+                    last_err = format!("curl 不可用: {}", e);
+                    continue;
+                }
+            };
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                let now = file_len(out);
+                upd_prog_bytes(now, total);
+                match child.try_wait() {
+                    Ok(Some(_)) => break,
+                    Ok(None) => {
+                        if start.elapsed() > budget {
+                            let _ = child.kill();
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            let now = file_len(out);
+            upd_prog_bytes(now, total);
             if let Ok((n, sha)) = hash_file(out) {
                 if !want_sha.is_empty() && sha == want_sha {
                     return Ok((n, sha));
                 }
-                if want_sha.is_empty() && n > 0 && st.success() {
-                    return Ok((n, sha));
-                }
             }
-            if size == prev {
-                // 这一轮没长一点，说明这个源也不行
-                last_err = format!("{} 第{}轮无进展（{} 字节，退出码 {:?}）", label, attempt + 1, size, st.code());
-                break;
+            if now > before {
+                last_err = format!("{} 第{}轮已传 {} 字节", label, pass + 1, now);
+            } else {
+                last_err = format!("{} 无进展（{} 字节）", label, now);
             }
-            prev = size;
         }
+        let cur = file_len(out);
+        if cur == prev_round {
+            last_err = format!("所有下载源都没有进展（{} 字节）", cur);
+            break;
+        }
+        prev_round = cur;
     }
-    // 直连再兜一次（不带续传），给能连通但中途断的情况
-    let mut cmd = std::process::Command::new("curl.exe");
-    cmd.args([
-        "-L", "--fail", "--silent", "--show-error", "--ssl-no-revoke",
-        "--connect-timeout", "8", "--max-time", "70", "-A", "AnvilLauncher", "-o",
-    ])
-    .arg(out)
-    .arg(url);
-    crate::win::hide_window(&mut cmd);
-    if let Ok(st) = cmd.status() {
-        if st.success() {
-            if let Ok((n, sha)) = hash_file(out) {
-                if !want_sha.is_empty() && sha == want_sha {
-                    return Ok((n, sha));
-                }
-                if want_sha.is_empty() && n > 0 {
-                    return Ok((n, sha));
-                }
+    // 没给 sha256 的清单：只要下到一个非空文件就交给上层判断
+    if want_sha.is_empty() {
+        if let Ok((n, sha)) = hash_file(out) {
+            if n > 0 {
+                return Ok((n, sha));
             }
         }
     }
