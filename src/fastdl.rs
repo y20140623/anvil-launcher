@@ -100,13 +100,18 @@ fn jsd_urls(url: &str) -> Vec<(String, String)> {
     out
 }
 
-/// 用 curl.exe 拉一小段，谁快用谁。返回 (候选下标, 本轮字节数)。
-fn probe(cands: &[(String, String)], dir: &Path) -> Option<(usize, u64)> {
+/// 用 curl.exe 拉一小段，谁快用谁。
+/// 返回 (候选下标, 本轮字节数, 是否支持 Range)。
+/// 注意：jsDelivr 这类 CDN 会忽略 Range、直接回整个文件（HTTP 200），
+/// 这种源只能单连接下，硬拆分会拼出四个完整文件。
+fn probe(cands: &[(String, String)], dir: &Path) -> Option<(usize, u64, bool)> {
     let _ = std::fs::create_dir_all(dir);
-    let mut kids: Vec<(usize, std::process::Child, PathBuf)> = Vec::new();
+    let mut kids: Vec<(usize, std::process::Child, PathBuf, PathBuf)> = Vec::new();
     for (i, (_, u)) in cands.iter().enumerate() {
         let pf = dir.join(format!("p{}.bin", i));
+        let hf = dir.join(format!("p{}.hdr", i));
         let _ = std::fs::remove_file(&pf);
+        let _ = std::fs::remove_file(&hf);
         let mut cmd = std::process::Command::new("curl.exe");
         cmd.args([
             "-L",
@@ -121,20 +126,22 @@ fn probe(cands: &[(String, String)], dir: &Path) -> Option<(usize, u64)> {
             "AnvilLauncher",
             "-r",
             &format!("0-{}", PROBE_BYTES - 1),
-            "-o",
+            "-D",
         ])
+        .arg(&hf)
+        .arg("-o")
         .arg(&pf)
         .arg(u);
         crate::win::hide_window(&mut cmd);
         if let Ok(c) = cmd.spawn() {
-            kids.push((i, c, pf));
+            kids.push((i, c, pf, hf));
         }
     }
     let t0 = Instant::now();
     while t0.elapsed() < PROBE_WAIT {
         std::thread::sleep(Duration::from_millis(200));
         let mut all_exited = true;
-        for (_, c, _) in kids.iter_mut() {
+        for (_, c, _, _) in kids.iter_mut() {
             if matches!(c.try_wait(), Ok(None)) {
                 all_exited = false;
             }
@@ -143,14 +150,17 @@ fn probe(cands: &[(String, String)], dir: &Path) -> Option<(usize, u64)> {
             break;
         }
     }
-    let mut best: Option<(usize, u64)> = None;
-    for (i, mut c, pf) in kids {
+    let mut best: Option<(usize, u64, bool)> = None;
+    for (i, mut c, pf, hf) in kids {
         let _ = c.kill();
         let _ = c.wait();
         let n = file_len(&pf);
+        let hdr = std::fs::read_to_string(&hf).unwrap_or_default();
+        let ranges_ok = hdr.lines().any(|l| l.starts_with("HTTP/") && l.contains(" 206 "));
         let _ = std::fs::remove_file(&pf);
-        if n > 0 && best.map(|(_, b)| n > b).unwrap_or(true) {
-            best = Some((i, n));
+        let _ = std::fs::remove_file(&hf);
+        if n > 0 && best.map(|(_, b, _)| n > b).unwrap_or(true) {
+            best = Some((i, n, ranges_ok));
         }
     }
     best
@@ -331,6 +341,66 @@ fn seg_download(
     Ok(total)
 }
 
+/// 不认 Range 的 CDN（jsDelivr 这类）：只能单连接整份拉，续传没意义，先清空再下。
+fn single_download(
+    url: &str,
+    out: &Path,
+    total: u64,
+    prog: &dyn Fn(u64, u64),
+) -> Result<u64, String> {
+    let mut last = String::from("未知原因");
+    let _ = std::fs::remove_file(out);
+    for attempt in 0..3 {
+        let mut cmd = std::process::Command::new("curl.exe");
+        cmd.args([
+            "-L",
+            "--silent",
+            "--show-error",
+            "--ssl-no-revoke",
+            "--connect-timeout",
+            "8",
+            "--max-time",
+            &BUDGET.as_secs().to_string(),
+            "-A",
+            "AnvilLauncher",
+            "-o",
+        ])
+        .arg(out)
+        .arg(url);
+        crate::win::hide_window(&mut cmd);
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                last = format!("curl 启动失败: {}", e);
+                continue;
+            }
+        };
+        let t0 = Instant::now();
+        loop {
+            std::thread::sleep(Duration::from_millis(300));
+            prog(file_len(out), total);
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) => {
+                    if t0.elapsed() > BUDGET {
+                        let _ = child.kill();
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        let n = file_len(out);
+        prog(n, total);
+        if n > 0 && (total == 0 || n >= total) {
+            return Ok(n);
+        }
+        last = format!("第{}次只到 {} / {} 字节", attempt + 1, n, total);
+        let _ = std::fs::remove_file(out);
+    }
+    Err(last)
+}
+
 fn sha256_file(p: &Path) -> Result<(u64, String), String> {
     use sha2::Digest;
     use std::io::Read;
@@ -366,10 +436,14 @@ pub fn download(
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .join("probe");
-    let (idx, _) = probe(&cands, &tmpdir).ok_or_else(|| "所有下载源都没有响应".to_string())?;
+    let (idx, _, ranges) = probe(&cands, &tmpdir).ok_or_else(|| "所有下载源都没有响应".to_string())?;
     let _ = std::fs::remove_dir_all(&tmpdir);
     let (label, target) = &cands[idx];
-    seg_download(target, out, size_hint, prog).map_err(|e| format!("{}: {}", label, e))?;
+    if ranges && (size_hint == 0 || size_hint >= SEG_MIN_BYTES) {
+        seg_download(target, out, size_hint, prog).map_err(|e| format!("{}: {}", label, e))?;
+    } else {
+        single_download(target, out, size_hint, prog).map_err(|e| format!("{}: {}", label, e))?;
+    }
     let (n, sha) = sha256_file(out)?;
     if !want_sha.is_empty() && sha != want_sha {
         let _ = std::fs::remove_file(out);
