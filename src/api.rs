@@ -1122,6 +1122,7 @@ fn route(app: &Arc<App>, req: &Request) -> Reply {
             let mut want_sha = String::new();
             let mut want_ver = String::new();
             let mut want_bytes: u64 = 0;
+            let mut want_mirrors: Vec<String> = Vec::new();
             if src.starts_with("http://") || src.starts_with("https://") {
                 let r = ureq::get(&src)
                     .set("User-Agent", "AnvilLauncher")
@@ -1138,6 +1139,15 @@ fn route(app: &Arc<App>, req: &Request) -> Reply {
                             .trim()
                             .to_ascii_lowercase();
                         want_bytes = v.get("size").and_then(|x| x.as_u64()).unwrap_or(0);
+                        // 清单可以带 mirrors：[前缀, ...]，客户端不重发就能换线路
+                        if let Some(list) = v.get("mirrors").and_then(|x| x.as_array()) {
+                            want_mirrors = list
+                                .iter()
+                                .filter_map(|x| x.as_str())
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| s.starts_with("http"))
+                                .collect();
+                        }
                         want_ver = v
                             .get("version")
                             .and_then(|x| x.as_str())
@@ -1253,16 +1263,29 @@ fn route(app: &Arc<App>, req: &Request) -> Reply {
             let dl2 = dl.clone();
             let sha2 = want_sha.clone();
             let ver2 = want_ver.clone();
+            let mirrors2 = want_mirrors.clone();
             std::thread::spawn(move || {
                 let dir = crate::config::exe_dir().join("update");
                 let _ = std::fs::create_dir_all(&dir);
                 let tmp = dir.join("AnvilLauncher-new.exe");
                 // 注意：这里绝不删除半截文件，断点续传全靠它
                 // （之前每点一次都 remove_file，等于每次从 0 开始，慢到像卡死）
-                let got = curl_download_prog(&dl2, &tmp, &sha2, want_bytes)
-                    .or_else(|e1| {
-                        ureq_download(&dl2, &tmp).map_err(|e2| format!("{}；内置下载也失败：{}", e1, e2))
-                    });
+                // 没有半截文件时走「竞速选源 + 多连接分段」——国内没梯子时这一步决定
+                // 是 10 秒还是 2 分钟；已经有半截文件就走老的单连接续传，不浪费已下的部分。
+                let got = if file_len(&tmp) == 0 {
+                    crate::fastdl::download(&dl2, &mirrors2, &tmp, &sha2, want_bytes, &|d, t| {
+                        upd_prog_bytes(d, t)
+                    })
+                    .or_else(|e0| {
+                        curl_download_prog(&dl2, &tmp, &sha2, want_bytes)
+                            .map_err(|e1| format!("{}；{}", e0, e1))
+                    })
+                } else {
+                    curl_download_prog(&dl2, &tmp, &sha2, want_bytes)
+                }
+                .or_else(|e1| {
+                    ureq_download(&dl2, &tmp).map_err(|e2| format!("{}；内置下载也失败：{}", e1, e2))
+                });
                 match got {
                     Ok((n, sha)) => {
                         if !sha2.is_empty() && sha2 != sha {

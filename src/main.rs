@@ -5,6 +5,7 @@ mod api;
 mod config;
 mod crash;
 mod diag;
+mod fastdl;
 mod http;
 mod i18n;
 mod ime;
