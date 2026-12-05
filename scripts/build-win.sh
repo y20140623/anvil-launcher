@@ -16,7 +16,9 @@ rm -rf "$OUT"; mkdir -p "$OUT/portable"
 echo "==> 版本 $VER，输出 $OUT"
 echo "==> [1/4] 编译主程序"
 touch build.rs
-cargo build --release --target x86_64-pc-windows-gnu
+# 必须带 windows-webview：不带的话主程序会退回「拿系统浏览器打开界面」，
+# 用户看到的就是每次双击都弹 Edge，而不是内嵌窗口。
+cargo build --release --features windows-webview --target x86_64-pc-windows-gnu
 
 echo "==> [2/4] 打包自解压单文件（SFX）"
 cp target/x86_64-pc-windows-gnu/release/AnvilLauncher.exe sfx-bootstrap/res/launcher.exe
