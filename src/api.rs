@@ -1124,13 +1124,9 @@ fn route(app: &Arc<App>, req: &Request) -> Reply {
             let mut want_bytes: u64 = 0;
             let mut want_mirrors: Vec<String> = Vec::new();
             if src.starts_with("http://") || src.starts_with("https://") {
-                let r = ureq::get(&src)
-                    .set("User-Agent", "AnvilLauncher")
-                    .timeout(std::time::Duration::from_secs(10))
-                    .call();
-                match r {
-                    Ok(r) => {
-                        let v: Value = r.into_json().unwrap_or(Value::Null);
+                // 清单放在 raw.githubusercontent.com，国内直连常被挡，走 fetch_json_any（直连→镜像）
+                match crate::update::fetch_json_any(&src) {
+                    Some(v) => {
                         dl = v.get("url").and_then(|x| x.as_str()).unwrap_or("").to_string();
                         want_sha = v
                             .get("sha256")
@@ -1155,10 +1151,10 @@ fn route(app: &Arc<App>, req: &Request) -> Reply {
                             .trim_start_matches('v')
                             .to_string();
                     }
-                    Err(e) => {
-                        return Reply::Full(Response::err(&crate::i18n::tf(
-                            format!("拉取清单失败：{}", e),
-                            format!("Failed to fetch manifest: {}", e),
+                    None => {
+                        return Reply::Full(Response::err(&crate::i18n::t(
+                            "拉取清单失败：直连和镜像都没拿到（检查网络或稍后重试）",
+                            "Failed to fetch manifest: both direct and mirror attempts failed",
                         )))
                     }
                 }

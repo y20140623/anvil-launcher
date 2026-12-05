@@ -70,6 +70,21 @@ fn fetch_json(url: &str) -> Option<Value> {
         .and_then(|r| r.into_json::<Value>().ok())
 }
 
+/// 拿 JSON 时先直连、再走镜像。
+/// raw.githubusercontent.com 在国内大概率拉不动，而更新清单就放在那儿；
+/// 清单拉不到 = 玩家永远看不到有新版本。
+pub fn fetch_json_any(url: &str) -> Option<Value> {
+    if let Some(v) = fetch_json(url) {
+        return Some(v);
+    }
+    for p in ["https://gh-proxy.com/", "https://ghfast.top/"] {
+        if let Some(v) = fetch_json(&format!("{}{}", p, url)) {
+            return Some(v);
+        }
+    }
+    None
+}
+
 /// 依次尝试：仓库里的 anvil.json 清单 → GitHub API → releases/latest 跳转
 pub fn check(app: &Arc<App>) -> Value {
     let repo = {
@@ -88,7 +103,7 @@ pub fn check(app: &Arc<App>) -> Value {
         String::new()
     };
     if !manifest_url.is_empty() {
-        if let Some(v) = fetch_json(&manifest_url) {
+        if let Some(v) = fetch_json_any(&manifest_url) {
             let ver = v
                 .get("version")
                 .and_then(|x| x.as_str())
