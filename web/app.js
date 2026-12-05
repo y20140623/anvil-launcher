@@ -1545,20 +1545,22 @@ function renderMods() {
   box.appendChild(frag);
 }
 
-async function toggleDetail(m, wrap, detail) {
-  if (!detail.dataset.loaded) {
-    detail.innerHTML = '<div class="pcl-empty">' + T('dl.verList') + '</div>';
-    try {
-      const r = await fetch('/api/mod/versions?slug=' + encodeURIComponent(m.slug));
-      const res = await r.json();
-      detail.dataset.loaded = '1';
-      renderVersionGroups(detail, res.groups || []);
-    } catch (e) {
-      detail.innerHTML = '<div class="pcl-empty">' + T('dl.verFail') + '</div>';
-    }
-  }
+function toggleDetail(m, wrap, detail) {
+  // 先切换显示状态再拉数据：之前是 await 之后才 toggle，
+  // 网络慢的时候点一下没反应，连点还会反复发请求。
+  const opening = detail.classList.contains('hidden');
   detail.classList.toggle('hidden');
   wrap.classList.toggle('open');
+  if (!opening || detail.dataset.loaded) return;
+  detail.dataset.loaded = '1';
+  detail.innerHTML = '<div class="pcl-empty">' + T('dl.verList') + '</div>';
+  fetch('/api/mod/versions?slug=' + encodeURIComponent(m.slug))
+    .then((r) => r.json())
+    .then((res) => renderVersionGroups(detail, res.groups || []))
+    .catch(() => {
+      detail.dataset.loaded = '';
+      detail.innerHTML = '<div class="pcl-empty">' + T('dl.verFail') + '</div>';
+    });
 }
 
 function renderVersionGroups(detail, groups) {

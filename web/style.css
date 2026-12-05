@@ -567,7 +567,7 @@ input[type=range] { width: 100%; accent-color: var(--lav); }
 .m-desc { font-size: 12px; color: var(--pcl-dim); margin-top: 4px; line-height: 1.5; }
 .m-meta { font-size: 11px; color: var(--pcl-dim); margin-top: 5px; }
 
-.m-wrap { margin-bottom: 10px; }
+.m-wrap { margin-bottom: 0; }
 .m-item { cursor: pointer; transition: border-color .15s, background .15s; }
 .m-wrap.open .m-item { border-color: #9cc7f2; background: #f0f7ff; }
 .m-icon-img { width: 100%; height: 100%; object-fit: cover; border-radius: 11px; }
@@ -576,6 +576,9 @@ input[type=range] { width: 100%; accent-color: var(--lav); }
 .m-wrap.open .m-chevron { transform: rotate(90deg); }
 
 .m-detail { margin: 2px 4px 0; padding: 8px 4px 4px; display: flex; flex-direction: column; gap: 8px; }
+/* .hidden 在 400 行，和上面同优先级且更早，被 display:flex 盖掉过——
+   结果就是详情展开后收不回去。双类选择器优先级更高，这里补一刀。 */
+.m-detail.hidden { display: none; }
 .vg-group { background: #f7fbff; border: 1px solid var(--pcl-line); border-radius: 12px; overflow: hidden; }
 .vg-head { display: flex; align-items: center; gap: 9px; padding: 10px 13px; cursor: pointer; }
 .vg-caret { color: var(--pcl-dim); transition: transform .15s; display: inline-block; }

@@ -2,6 +2,13 @@
 
 版本号跟 `Cargo.toml` 里的 `version` 一致。
 
+## v0.4.10-beta
+
+修资源下载页两个界面问题。
+
+- 模组列表卡片间距太大：`.pcl-list` 的 `gap: 12px` 之外，`.m-wrap` 自己还带了 `margin-bottom: 10px`，两者叠加成了 22px。去掉多余的 margin，和版本列表一致。
+- 点「详情」展开后收不回去：`.hidden` 在第 400 行，`.m-detail` 的 `display: flex` 在 578 行，同优先级且更晚，把 `display: none` 盖掉了。补 `.m-detail.hidden { display: none; }`。
+- 顺带把展开逻辑改成「先展开再拉数据」：原来是 `await` 请求回来才 toggle，网络慢时点了没反应，连点还会重复发请求。
 ## v0.4.9-beta
 
 国内没梯子的玩家终于能正常更新了。

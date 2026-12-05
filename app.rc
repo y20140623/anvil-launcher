@@ -14,11 +14,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Anvil Launcher"
       VALUE "FileDescription", "Anvil Launcher"
-      VALUE "FileVersion", "0.4.9"
+      VALUE "FileVersion", "0.4.10"
       VALUE "InternalName", "AnvilLauncher"
       VALUE "OriginalFilename", "AnvilLauncher.exe"
       VALUE "ProductName", "Anvil Launcher"
-      VALUE "ProductVersion", "0.4.9"
+      VALUE "ProductVersion", "0.4.10"
     END
   END
   BLOCK "VarFileInfo"
