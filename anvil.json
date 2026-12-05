@@ -1,8 +1,8 @@
 {
-  "version": "0.4.9-beta",
-  "url": "https://github.com/y20140623/anvil-launcher/releases/download/v0.4.9-beta/AnvilLauncher-Single.exe",
-  "sha256": "a3010b0d783c9d9db384df9304fc82b0339d23b37b12d14832387aad65d290fa",
+  "version": "0.4.10-beta",
+  "url": "https://github.com/y20140623/anvil-launcher/releases/download/v0.4.10-beta/AnvilLauncher-Single.exe",
+  "sha256": "018c4c464718e8d4520612246c1528b392e44ec9eefd704f3b200740551334fa",
   "size": 5124608,
   "mirrors": ["https://gh-proxy.com", "https://ghfast.top"],
-  "notes": "修复双击只弹系统浏览器的问题（打包漏了 windows-webview 开关，现在恢复内嵌窗口）；国内下载加速：自动竞速选源 + 4 连接分段下载"
+  "notes": "修资源下载页两个界面问题：模组卡片间距过大（22px 回归正常）、详情展开后收不回去；展开逻辑改为先响应再拉数据"
 }
