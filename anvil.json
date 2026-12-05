@@ -1,7 +1,8 @@
 {
-  "version": "0.4.8-beta",
-  "url": "https://github.com/y20140623/anvil-launcher/releases/download/v0.4.8-beta/AnvilLauncher-Single.exe",
-  "sha256": "4afb5dc3ab740b1b21c045980d51ed4303a48236819864ef4a6e1baedfdcd0cb",
-  "size": 4839424,
-  "notes": "一键更新改后台下载+实时进度，断点续传不再每次都从头开始；提示条只在真有新版本时出现"
+  "version": "0.4.9-beta",
+  "url": "https://github.com/y20140623/anvil-launcher/releases/download/v0.4.9-beta/AnvilLauncher-Single.exe",
+  "sha256": "fafbb542e0a37a227b20a82e7a28b68b91174f8fcce71b3e2c7162d8cc70b8c2",
+  "size": 4851712,
+  "mirrors": ["https://gh-proxy.com", "https://ghfast.top"],
+  "notes": "国内下载加速：自动竞速选最快源 + 4 连接分段下载（实测 109KB/s → 469KB/s），断点续传不丢进度"
 }
