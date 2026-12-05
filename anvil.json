@@ -1,8 +1,8 @@
 {
   "version": "0.4.9-beta",
   "url": "https://github.com/y20140623/anvil-launcher/releases/download/v0.4.9-beta/AnvilLauncher-Single.exe",
-  "sha256": "e04444b715cde4cfd208c57ccedde591bcbf1d495038b3769c3a491a18bb0104",
-  "size": 4851712,
+  "sha256": "a3010b0d783c9d9db384df9304fc82b0339d23b37b12d14832387aad65d290fa",
+  "size": 5124608,
   "mirrors": ["https://gh-proxy.com", "https://ghfast.top"],
-  "notes": "国内下载加速：清单与安装包都自动竞速选最快源，4 连接分段下载（实测 109KB/s → 469KB/s），断点续传不丢进度"
+  "notes": "修复双击只弹系统浏览器的问题（打包漏了 windows-webview 开关，现在恢复内嵌窗口）；国内下载加速：自动竞速选源 + 4 连接分段下载"
 }
